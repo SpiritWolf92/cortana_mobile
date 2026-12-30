@@ -315,6 +315,7 @@ html, body {
   vertical-align: middle;
 }
 .conn-dot[data-conn="online"] { background: var(--ok); }
+.conn-dot[data-conn="http"] { background: var(--cyan); }
 .conn-dot[data-conn="reconnecting"] { background: var(--warn); }
 
 .unsc-textarea {

@@ -45,21 +45,40 @@ window.CORTANA_API = {
 
   _extractPayload(obj, state, onDelta) {
     if (!obj || typeof obj !== "object") return;
+
+    const role = String(obj.role || "").toLowerCase();
+    const type = String(obj.type || "").toLowerCase();
+
+    // Never treat an echoed user message, ack, status, or telemetry frame as Cortana's reply.
+    if (role === "user" || type === "user" || type === "ack" || type === "state" || type === "telemetry" || type === "ping") {
+      return;
+    }
+
+    if (obj.audioBase64) state.audioBase64 = obj.audioBase64;
+    else if (obj.audio) state.audioBase64 = obj.audio;
+
+    // 1. Streaming delta tokens
     const chunk = obj.delta ?? obj.token ?? obj.chunk ?? "";
     if (typeof chunk === "string" && chunk) {
       state.full += chunk;
       if (onDelta) onDelta(chunk, state.full);
+      return;
     }
-    if (obj.audioBase64) state.audioBase64 = obj.audioBase64;
-    else if (obj.audio) state.audioBase64 = obj.audio;
 
+    // 2. Explicit assistant reply field
     if (typeof obj.reply === "string" && obj.reply) {
       state.reply = obj.reply;
       if (!state.full && onDelta) onDelta(obj.reply, obj.reply);
-    } else if (typeof obj.text === "string" && obj.text && !chunk && !state.reply) {
-      state.reply = obj.text;
-    } else if (typeof obj.message === "string" && obj.message && !chunk && !state.reply) {
-      state.reply = obj.message;
+      return;
+    }
+
+    // 3. Fallback text/content/message ONLY for assistant frames (never echoed user frames)
+    const candidate = obj.text ?? obj.content ?? obj.message ?? "";
+    if (typeof candidate === "string" && candidate && (role === "assistant" || role === "cortana" || (!role && type !== "error"))) {
+      // Ignore if it's strictly identical to the user prompt and came with no explicit assistant role.
+      if (!role && state.sentText && candidate.trim() === state.sentText.trim()) return;
+      state.reply = candidate;
+      if (!state.full && onDelta) onDelta(candidate, candidate);
     }
   },
 
@@ -71,7 +90,7 @@ window.CORTANA_API = {
     });
     if (!res.ok) throw new Error(`Chat failed: HTTP ${res.status}`);
 
-    const state = { full: "", reply: "", audioBase64: null };
+    const state = { full: "", reply: "", audioBase64: null, sentText: String(text || "") };
 
     // Stream-friendly reader handles SSE (data: ...), NDJSON (one JSON object/line), and plain JSON.
     if (res.body && typeof res.body.getReader === "function") {

@@ -206,29 +206,75 @@
     el.metaVersion.textContent = pairing.version || "Connected";
   }
 
+  let httpReachable = false;
+  let wsEverOpened = false;
+  let statusPollTimer = null;
+
+  function applyStatusTelemetry(status) {
+    if (!status) return;
+    if (status.version) {
+      pairing.version = status.version;
+      savePairing(pairing);
+      el.chatSerial.textContent = `SMART AI // ${status.serial || status.version} • MIRROR`;
+    }
+    if (status.contextSummary) {
+      el.telemetry2.textContent = status.contextSummary;
+    } else if (status.telemetry && typeof status.telemetry === "object") {
+      const t = status.telemetry;
+      const parts = [t.context, t.gpu ? `GPU ${t.gpu}` : "", t.vram ? `VRAM ${t.vram}` : ""].filter(Boolean);
+      if (parts.length) el.telemetry2.textContent = parts.join(" · ");
+    } else if (status.model) {
+      el.telemetry2.textContent = `Model: ${status.model}`;
+    }
+  }
+
+  async function refreshHttpStatus({ silent = true } = {}) {
+    if (!pairing) return false;
+    try {
+      const status = await api.fetchStatus(pairing.url, pairing.token);
+      httpReachable = true;
+      applyStatusTelemetry(status);
+      if (!ws || ws.readyState !== WebSocket.OPEN) {
+        setConn("http", "Connected · HTTP");
+        el.telemetry1.textContent = "Ready · connected via HTTP";
+      }
+      return true;
+    } catch (err) {
+      httpReachable = false;
+      if (!ws || ws.readyState !== WebSocket.OPEN) {
+        setConn("offline", "Offline");
+        el.telemetry1.textContent = "PC unreachable";
+      }
+      if (!silent) showToast(err.message || "Could not reach PC");
+      return false;
+    }
+  }
+
   async function enterChat() {
     if (!pairing) return switchScreen("pair");
     switchScreen("chat");
     updateSettingsMeta();
     updateVoiceToggleUI();
-    try {
-      const status = await api.fetchStatus(pairing.url, pairing.token);
-      if (status.version) {
-        pairing.version = status.version;
-        savePairing(pairing);
-        el.chatSerial.textContent = `SMART AI // ${status.serial || status.version} • MIRROR`;
+    const ok = await refreshHttpStatus({ silent: false });
+    if (ok) {
+      try {
+        const hist = await api.fetchHistory(pairing.url, pairing.token);
+        renderHistory(hist.messages || hist);
+      } catch (err) {
+        showToast(err.message || "Could not load history");
       }
-      if (status.contextSummary) el.telemetry2.textContent = status.contextSummary;
-      const hist = await api.fetchHistory(pairing.url, pairing.token);
-      renderHistory(hist.messages || hist);
-    } catch (err) {
-      showToast(err.message || "Could not reach PC");
     }
     connectWs();
+    clearInterval(statusPollTimer);
+    statusPollTimer = setInterval(() => {
+      if (!ws || ws.readyState !== WebSocket.OPEN) refreshHttpStatus({ silent: true });
+    }, 15000);
   }
 
   function disconnectWs() {
     clearTimeout(reconnectTimer);
+    clearInterval(statusPollTimer);
+    statusPollTimer = null;
     if (ws) {
       ws.onclose = null;
       ws.close();
@@ -237,17 +283,23 @@
   }
 
   function connectWs() {
-    disconnectWs();
+    clearTimeout(reconnectTimer);
+    if (ws) {
+      ws.onclose = null;
+      ws.close();
+      ws = null;
+    }
     if (!pairing) return;
-    setConn("reconnecting", "Connecting…");
+    if (!httpReachable) setConn("reconnecting", "Connecting…");
     try {
       ws = new WebSocket(api.wsUrl(pairing.url, pairing.token));
     } catch (_) {
-      setConn("offline", "Offline");
+      setConn(httpReachable ? "http" : "offline", httpReachable ? "Connected · HTTP" : "Offline");
       return;
     }
 
     ws.onopen = () => {
+      wsEverOpened = true;
       setConn("online", "Mirrored · live");
       el.telemetry1.textContent = "Ready · live two-way mirror active";
     };
@@ -272,12 +324,18 @@
     };
 
     ws.onclose = () => {
-      setConn("reconnecting", "Reconnecting…");
-      reconnectTimer = setTimeout(connectWs, 3500);
+      if (httpReachable) {
+        setConn("http", "Connected · HTTP");
+        el.telemetry1.textContent = "Ready · connected via HTTP";
+      } else {
+        setConn("offline", "Offline");
+      }
+      // Retry quickly if WS previously worked; otherwise check quietly every 15s.
+      reconnectTimer = setTimeout(connectWs, wsEverOpened ? 4000 : 15000);
     };
 
     ws.onerror = () => {
-      setConn("offline", "PC unreachable");
+      if (!httpReachable) setConn("offline", "Offline");
     };
   }
 
