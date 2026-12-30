@@ -43,6 +43,26 @@ window.CORTANA_API = {
     return res.json();
   },
 
+  _extractPayload(obj, state, onDelta) {
+    if (!obj || typeof obj !== "object") return;
+    const chunk = obj.delta ?? obj.token ?? obj.chunk ?? "";
+    if (typeof chunk === "string" && chunk) {
+      state.full += chunk;
+      if (onDelta) onDelta(chunk, state.full);
+    }
+    if (obj.audioBase64) state.audioBase64 = obj.audioBase64;
+    else if (obj.audio) state.audioBase64 = obj.audio;
+
+    if (typeof obj.reply === "string" && obj.reply) {
+      state.reply = obj.reply;
+      if (!state.full && onDelta) onDelta(obj.reply, obj.reply);
+    } else if (typeof obj.text === "string" && obj.text && !chunk && !state.reply) {
+      state.reply = obj.text;
+    } else if (typeof obj.message === "string" && obj.message && !chunk && !state.reply) {
+      state.reply = obj.message;
+    }
+  },
+
   async sendChat(baseUrl, token, text, { speak = false, onDelta } = {}) {
     const res = await fetch(`${this.normalizeUrl(baseUrl)}${this.endpoints.chat}`, {
       method: "POST",
@@ -51,13 +71,30 @@ window.CORTANA_API = {
     });
     if (!res.ok) throw new Error(`Chat failed: HTTP ${res.status}`);
 
-    const ctype = (res.headers.get("content-type") || "").toLowerCase();
-    if (ctype.includes("text/event-stream") && res.body) {
+    const state = { full: "", reply: "", audioBase64: null };
+
+    // Stream-friendly reader handles SSE (data: ...), NDJSON (one JSON object/line), and plain JSON.
+    if (res.body && typeof res.body.getReader === "function") {
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buf = "";
-      let full = "";
-      let audioBase64 = null;
+
+      const handleLine = (rawLine) => {
+        let line = rawLine.trim();
+        if (!line || line === "[DONE]" || line.startsWith(":")) return;
+        if (line.startsWith("data:")) {
+          line = line.slice(5).trim();
+          if (!line || line === "[DONE]") return;
+        }
+        try {
+          const obj = JSON.parse(line);
+          this._extractPayload(obj, state, onDelta);
+        } catch (_) {
+          // Non-JSON chunk fallback
+          state.full += line;
+          if (onDelta) onDelta(line, state.full);
+        }
+      };
 
       while (true) {
         const { done, value } = await reader.read();
@@ -65,28 +102,32 @@ window.CORTANA_API = {
         buf += decoder.decode(value, { stream: true });
         const lines = buf.split(/\r?\n/);
         buf = lines.pop() || "";
-        for (const line of lines) {
-          if (!line.startsWith("data:")) continue;
-          const payload = line.slice(5).trim();
-          if (!payload || payload === "[DONE]") continue;
-          try {
-            const obj = JSON.parse(payload);
-            if (obj.delta) {
-              full += obj.delta;
-              if (onDelta) onDelta(obj.delta, full);
-            }
-            if (obj.audioBase64) audioBase64 = obj.audioBase64;
-            if (obj.reply && !full) full = obj.reply;
-          } catch (_) {
-            full += payload;
-            if (onDelta) onDelta(payload, full);
-          }
-        }
+        for (const line of lines) handleLine(line);
       }
-      return { reply: full, audioBase64 };
+      if (buf.trim()) handleLine(buf);
+
+      return { reply: state.full || state.reply, audioBase64: state.audioBase64 };
     }
 
-    return res.json();
+    // Fallback when ReadableStream is unavailable: try single JSON, then line-by-line NDJSON/SSE.
+    const rawText = await res.text();
+    try {
+      const obj = JSON.parse(rawText);
+      this._extractPayload(obj, state, onDelta);
+    } catch (_) {
+      for (const rawLine of rawText.split(/\r?\n/)) {
+        let line = rawLine.trim();
+        if (!line || line === "[DONE]" || line.startsWith(":")) continue;
+        if (line.startsWith("data:")) line = line.slice(5).trim();
+        if (!line || line === "[DONE]") continue;
+        try {
+          this._extractPayload(JSON.parse(line), state, onDelta);
+        } catch (__) {
+          state.full += line;
+        }
+      }
+    }
+    return { reply: state.full || state.reply, audioBase64: state.audioBase64 };
   },
 
   async sendVoiceWav(baseUrl, token, wavBlob, { speak = true } = {}) {

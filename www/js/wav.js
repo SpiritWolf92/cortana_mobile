@@ -3,11 +3,23 @@ window.CortanaWav = {
   TARGET_RATE: 16000,
 
   async startRecording() {
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true }
-    });
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      throw new Error("Microphone API unavailable in this WebView");
+    }
+
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true }
+      });
+    } catch (firstErr) {
+      // Retry with minimal constraints for stricter Android WebView audio drivers.
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    }
+
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     const ctx = new AudioCtx();
+    if (ctx.state === "suspended") await ctx.resume();
     const source = ctx.createMediaStreamSource(stream);
     const processor = ctx.createScriptProcessor(4096, 1, 1);
     const chunks = [];
