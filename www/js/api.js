@@ -27,12 +27,46 @@ window.CORTANA_API = {
     return Object.assign({ Authorization: `Bearer ${token}` }, extra);
   },
 
+  _parseObjectsFromText(rawText) {
+    const trimmed = String(rawText || "").trim();
+    if (!trimmed) return [];
+    // Fast path: standard single JSON object/array
+    try {
+      const parsed = JSON.parse(trimmed);
+      return Array.isArray(parsed) ? parsed : [parsed];
+    } catch (_) {}
+
+    // Fallback: line-by-line NDJSON or SSE frames ("data: {...}")
+    const out = [];
+    for (const rawLine of trimmed.split(/\r?\n/)) {
+      let line = rawLine.trim();
+      if (!line || line === "[DONE]" || line.startsWith(":")) continue;
+      if (line.startsWith("data:")) {
+        line = line.slice(5).trim();
+        if (!line || line === "[DONE]") continue;
+      }
+      try {
+        out.push(JSON.parse(line));
+      } catch (__) {}
+    }
+    return out;
+  },
+
+  async _readJsonFlexible(res) {
+    const rawText = await res.text();
+    const objs = this._parseObjectsFromText(rawText);
+    if (objs.length === 0) return {};
+    if (objs.length === 1) return objs[0];
+    // Merge multiple objects cleanly, preferring later non-empty fields
+    return Object.assign({}, ...objs);
+  },
+
   async fetchStatus(baseUrl, token) {
     const res = await fetch(`${this.normalizeUrl(baseUrl)}${this.endpoints.status}`, {
       headers: this.authHeaders(token)
     });
     if (!res.ok) throw new Error(`HTTP ${res.status} (${res.status === 401 ? "invalid token" : "unreachable"})`);
-    return res.json();
+    return this._readJsonFlexible(res);
   },
 
   async fetchHistory(baseUrl, token) {
@@ -40,7 +74,12 @@ window.CORTANA_API = {
       headers: this.authHeaders(token)
     });
     if (!res.ok) throw new Error(`History failed: HTTP ${res.status}`);
-    return res.json();
+    const rawText = await res.text();
+    const objs = this._parseObjectsFromText(rawText);
+    if (objs.length === 0) return { messages: [] };
+    if (objs.length === 1) return objs[0];
+    const withMessages = objs.find((o) => o && Array.isArray(o.messages));
+    return withMessages || { messages: objs.filter((o) => o && (o.text || o.content || o.reply)) };
   },
 
   _extractPayload(obj, state, onDelta) {
@@ -48,6 +87,15 @@ window.CORTANA_API = {
 
     const role = String(obj.role || "").toLowerCase();
     const type = String(obj.type || "").toLowerCase();
+
+    // Capture spoken transcript if present on voice responses
+    if (typeof obj.transcript === "string" && obj.transcript) {
+      state.transcript = obj.transcript;
+    } else if (typeof obj.userText === "string" && obj.userText) {
+      state.transcript = obj.userText;
+    } else if (role === "user" && typeof obj.text === "string" && obj.text && !state.transcript) {
+      state.transcript = obj.text;
+    }
 
     // Never treat an echoed user message, ack, status, or telemetry frame as Cortana's reply.
     if (role === "user" || type === "user" || type === "ack" || type === "state" || type === "telemetry" || type === "ping") {
@@ -75,24 +123,13 @@ window.CORTANA_API = {
     // 3. Fallback text/content/message ONLY for assistant frames (never echoed user frames)
     const candidate = obj.text ?? obj.content ?? obj.message ?? "";
     if (typeof candidate === "string" && candidate && (role === "assistant" || role === "cortana" || (!role && type !== "error"))) {
-      // Ignore if it's strictly identical to the user prompt and came with no explicit assistant role.
       if (!role && state.sentText && candidate.trim() === state.sentText.trim()) return;
       state.reply = candidate;
       if (!state.full && onDelta) onDelta(candidate, candidate);
     }
   },
 
-  async sendChat(baseUrl, token, text, { speak = false, onDelta } = {}) {
-    const res = await fetch(`${this.normalizeUrl(baseUrl)}${this.endpoints.chat}`, {
-      method: "POST",
-      headers: this.authHeaders(token, { "Content-Type": "application/json" }),
-      body: JSON.stringify({ text, source: "mobile", speak })
-    });
-    if (!res.ok) throw new Error(`Chat failed: HTTP ${res.status}`);
-
-    const state = { full: "", reply: "", audioBase64: null, sentText: String(text || "") };
-
-    // Stream-friendly reader handles SSE (data: ...), NDJSON (one JSON object/line), and plain JSON.
+  async _readReplyStream(res, state, onDelta) {
     if (res.body && typeof res.body.getReader === "function") {
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
@@ -106,10 +143,8 @@ window.CORTANA_API = {
           if (!line || line === "[DONE]") return;
         }
         try {
-          const obj = JSON.parse(line);
-          this._extractPayload(obj, state, onDelta);
+          this._extractPayload(JSON.parse(line), state, onDelta);
         } catch (_) {
-          // Non-JSON chunk fallback
           state.full += line;
           if (onDelta) onDelta(line, state.full);
         }
@@ -124,28 +159,25 @@ window.CORTANA_API = {
         for (const line of lines) handleLine(line);
       }
       if (buf.trim()) handleLine(buf);
-
-      return { reply: state.full || state.reply, audioBase64: state.audioBase64 };
+      return;
     }
 
-    // Fallback when ReadableStream is unavailable: try single JSON, then line-by-line NDJSON/SSE.
     const rawText = await res.text();
-    try {
-      const obj = JSON.parse(rawText);
+    for (const obj of this._parseObjectsFromText(rawText)) {
       this._extractPayload(obj, state, onDelta);
-    } catch (_) {
-      for (const rawLine of rawText.split(/\r?\n/)) {
-        let line = rawLine.trim();
-        if (!line || line === "[DONE]" || line.startsWith(":")) continue;
-        if (line.startsWith("data:")) line = line.slice(5).trim();
-        if (!line || line === "[DONE]") continue;
-        try {
-          this._extractPayload(JSON.parse(line), state, onDelta);
-        } catch (__) {
-          state.full += line;
-        }
-      }
     }
+  },
+
+  async sendChat(baseUrl, token, text, { speak = false, onDelta } = {}) {
+    const res = await fetch(`${this.normalizeUrl(baseUrl)}${this.endpoints.chat}`, {
+      method: "POST",
+      headers: this.authHeaders(token, { "Content-Type": "application/json" }),
+      body: JSON.stringify({ text, source: "mobile", speak })
+    });
+    if (!res.ok) throw new Error(`Chat failed: HTTP ${res.status}`);
+
+    const state = { full: "", reply: "", transcript: "", audioBase64: null, sentText: String(text || "") };
+    await this._readReplyStream(res, state, onDelta);
     return { reply: state.full || state.reply, audioBase64: state.audioBase64 };
   },
 
@@ -157,6 +189,13 @@ window.CORTANA_API = {
       body: wavBlob
     });
     if (!res.ok) throw new Error(`Voice failed: HTTP ${res.status}`);
-    return res.json();
+
+    const state = { full: "", reply: "", transcript: "", audioBase64: null, sentText: "" };
+    await this._readReplyStream(res, state, null);
+    return {
+      transcript: state.transcript,
+      reply: state.full || state.reply,
+      audioBase64: state.audioBase64
+    };
   }
 };
