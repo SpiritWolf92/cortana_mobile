@@ -4,31 +4,34 @@ Ready-to-build **Capacitor 6 Android APK project** styled after the desktop UNSC
 
 ## What's Inside
 
-- `www/index.html` & `www/css/style.css` — UNSC slate-navy HUD (`#04141d` / `#07202c` / `#2c6d80` / `#45d6ee`), hexagonal crest, concentric `READY` orb, transcript console, `Send` / `Push to talk` / `Stop voice`, and bottom telemetry strip.
+- `www/index.html` & `www/css/style.css` — UNSC slate-navy HUD (`#04141d` / `#07202c` / `#2c6d80` / `#45d6ee`), hexagonal crest, concentric `READY` orb, transcript console, `Send` / `Push to talk` / `Stop voice`, telemetry strip, and slim live update banner.
 - `www/js/api.js` — Single-file API contract client matching Mobile Link Phase 1. Edit this file only if Charlie renames any route.
 - `www/js/wav.js` — Pure client-side **16 kHz mono 16-bit PCM WAV** recorder for `WhisperSession`.
+- `www/js/updater.js` — Built-in GitHub Releases live update checker (`SpiritWolf92/cortana_mobile`), auto-checks on launch and adds a **Check for updates** button in the **Link** sheet.
 - `www/js/app.js` — QR pairing (`BarcodeDetector` + manual URL/token fallback), WebSocket mirror with auto-reconnect, SSE/JSON chat handling, WAV voice upload + Kokoro base64 playback, and one-tap **Get Tailscale** Play Store link.
 - `package.json` & `capacitor.config.json` — Capacitor 6 config with `cleartext: true` for LAN and Tailscale `100.x.x.x` HTTP endpoints.
-- `.github/workflows/build-apk.yml` — Compiles the debug `.apk` automatically on GitHub Actions (zero Android Studio install required).
+- `.github/workflows/build-apk.yml` — Compiles the `.apk` automatically on GitHub Actions, signs with your persistent keystore when secrets are configured, and publishes a **GitHub Release** whenever you push a `v*` tag.
 - `mock_server.py` — Local test server simulating Phase 1 endpoints, Bearer auth (`401`/`200`), SSE streaming chat, and WAV header validation.
 
-## Build the APK (No Android Studio Needed)
+## Live Updates Without Breaking Your Pairing
 
-1. Unzip this folder and push it to a new GitHub repository (public or private).
-2. Open the repo on GitHub → **Actions** tab → select **Build Cortana Mobile APK** → click **Run workflow** (it also runs automatically on push to `main`).
-3. Wait ~2 minutes for the job to finish.
-4. Download the **Cortana-Mobile-debug.apk** artifact, unzip it on your Android phone, and sideload the `.apk` (allow "Install unknown apps" if prompted).
-
-## Pairing Flow
-
-1. On Windows Cortana, open the **Dependencies** tab and click **Install Remote Pairing (Tailscale)** (one-time).
-2. On Android, tap **Get Tailscale** inside the app if you don't have it installed yet, and sign in to the same Tailscale account.
-3. Open the Cortana mobile app, scan the QR code from the desktop app (or paste the URL and token manually), and start chatting.
-
-QR payload format expected from Phase 1:
-```json
-{"url":"http://100.x.x.x:PORT","token":"<32-byte-random-token>","v":1}
-```
+1. **Flip the repo to Public** (safe—it only holds the UI client, no PC data or tokens) so the in-app checker can read `releases/latest` without tokens.
+2. **One-time persistent signing key** (so updates install *over* the old APK without forcing an uninstall or wiping your saved QR pairing):
+   ```powershell
+   keytool -genkey -v -keystore cortana-signing.keystore -alias cortana -keyalg RSA -keysize 2048 -validity 10000
+   [Convert]::ToBase64String([IO.File]::ReadAllBytes("cortana-signing.keystore")) | Set-Clipboard
+   ```
+   Add 4 secrets under GitHub **Settings → Secrets and variables → Actions**:
+   - `KEYSTORE_BASE64` — pasted Base64 string from clipboard
+   - `KEYSTORE_PASSWORD` — keystore password you chose
+   - `KEY_ALIAS` — `cortana`
+   - `KEY_PASSWORD` — key password you chose
+3. **Publishing a new update:** Bump `APP_VERSION` in `www/js/updater.js`, commit, then run:
+   ```powershell
+   git tag v0.2.0
+   git push origin main --tags
+   ```
+   GitHub Actions builds the signed APK, attaches it to the new **Release**, and your phone pops up **UPDATE AVAILABLE // v0.2.0** automatically.
 
 ## Phase 1 API Contract (for Charlie)
 
@@ -41,11 +44,3 @@ All HTTP endpoints require `Authorization: Bearer <token>` and should return `40
 | `/api/chat` | `POST` | JSON `{ text, source: "mobile", speak }` | `text/event-stream` SSE (`data: {"delta":"..."}` / `{"reply":"...","audioBase64":"..."}` / `[DONE]`) **or** JSON `{ reply, audioBase64? }` |
 | `/api/voice/in` | `POST` | Raw `audio/wav` (**16 kHz mono 16-bit PCM**) | JSON `{ transcript, reply, audioBase64? }` (route Kokoro WAV back to phone when `speak=true`, not PC speakers) |
 | `/ws/mirror` | `WS` | Query `?token=<token>` | JSON frames for `state`, `message`, `telemetry`, `error` |
-
-## Local Verification with `mock_server.py`
-
-```bash
-python3 mock_server.py --port 8765 --token test-token-123
-```
-
-Then open `www/index.html` or point `curl` / automated tests at `http://127.0.0.1:8765` with `Authorization: Bearer test-token-123`.

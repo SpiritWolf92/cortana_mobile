@@ -8,6 +8,15 @@
   <link rel="stylesheet" href="css/style.css" />
 </head>
 <body>
+  <!-- LIVE UPDATE BANNER (hidden until newer GitHub Release exists) -->
+  <div id="update-banner" class="update-banner hidden" role="status">
+    <span id="update-banner-text">UPDATE AVAILABLE</span>
+    <div class="update-banner-actions">
+      <a id="update-download-link" class="unsc-btn unsc-btn-primary unsc-btn-sm" href="https://github.com/SpiritWolf92/cortana_mobile/releases" target="_blank" rel="noopener noreferrer">Download APK</a>
+      <button id="btn-dismiss-update" class="unsc-btn unsc-btn-sm" type="button" aria-label="Dismiss update">&times;</button>
+    </div>
+  </div>
+
   <!-- PAIRING SCREEN (UNSC HUD Style) -->
   <section id="screen-pair" class="screen active" aria-label="Pair with Windows Cortana">
     <div class="unsc-frame pair-frame">
@@ -147,8 +156,11 @@
       </div>
       <div class="meta-row"><span>PAIRED PC</span><code id="meta-url">—</code></div>
       <div class="meta-row"><span>TOKEN</span><code id="meta-token">—</code></div>
-      <div class="meta-row"><span>VERSION</span><span id="meta-version">—</span></div>
+      <div class="meta-row"><span>PC BRIDGE</span><span id="meta-version">—</span></div>
+      <div class="meta-row"><span>APP VERSION</span><span id="meta-app-version">v0.1.0</span></div>
+      <div class="meta-row"><span>UPDATE STATUS</span><span id="meta-update-status">Ready to check</span></div>
       <div class="sheet-actions">
+        <button id="btn-check-updates" class="unsc-btn btn-block" type="button">Check for updates</button>
         <button id="btn-reconnect" class="unsc-btn unsc-btn-primary btn-block" type="button">Reconnect Mirror</button>
         <a class="unsc-btn btn-block" href="https://play.google.com/store/apps/details?id=com.tailscale.ipn" target="_blank" rel="noopener noreferrer">Open Tailscale on Play Store</a>
         <button id="btn-unpair" class="unsc-btn unsc-btn-danger btn-block" type="button">Unpair &amp; Scan New QR</button>
@@ -158,6 +170,7 @@
 
   <script src="js/api.js"></script>
   <script src="js/wav.js"></script>
+  <script src="js/updater.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

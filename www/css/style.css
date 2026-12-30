@@ -418,3 +418,28 @@ html, body {
 }
 .meta-row code { color: var(--text); max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
 .sheet-actions { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+
+/* LIVE UPDATE BANNER */
+.update-banner {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  padding-top: max(8px, env(safe-area-inset-top));
+  background: #072838;
+  border-bottom: 1px solid var(--border-bright);
+  color: var(--cyan-soft);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+}
+.update-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
