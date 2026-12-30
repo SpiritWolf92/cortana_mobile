@@ -1,6 +1,6 @@
 # Cortana Mobile Companion (Phase 2)
 
-Ready-to-build **Capacitor 6 Android APK project** styled after the desktop UNSC Cortana HUD (`SMART AI // CTN 0452-9`). It acts as a live two-way voice + text mirror of your Windows Cortana app over LAN or standalone Tailscale — no 3D rendering on mobile.
+Ready-to-build **Capacitor 6 Android APK project** styled after the desktop UNSC Cortana HUD (`SMART AI // CTN 2198-5`). It acts as a live two-way voice + text mirror of your Windows Cortana app over LAN or standalone Tailscale — no 3D rendering on mobile.
 
 ## What's Inside
 

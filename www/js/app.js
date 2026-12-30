@@ -25,6 +25,7 @@
     voiceState: $("voice-state"),
     telemetry1: $("telemetry-line1"),
     telemetry2: $("telemetry-line2"),
+    btnRefresh: $("btn-refresh"),
     btnVoiceToggle: $("btn-voice-toggle"),
     btnOpenSettings: $("btn-open-settings"),
     settingsBackdrop: $("settings-backdrop"),
@@ -53,6 +54,8 @@
   let currentAudio = null;
   let streamingNode = null;
   let sending = false;
+  let syncingHistory = false;
+  let lastHistorySyncAt = 0;
 
   function loadPairing() {
     try {
@@ -250,6 +253,44 @@
     }
   }
 
+  async function syncHistory({ silent = true, force = false } = {}) {
+    if (!pairing || sending || activeRecorder || syncingHistory) return false;
+    const now = Date.now();
+    if (!force && now - lastHistorySyncAt < 2000) return false;
+    syncingHistory = true;
+    if (el.btnRefresh) {
+      el.btnRefresh.disabled = true;
+      el.btnRefresh.textContent = "Syncing…";
+    }
+    try {
+      const hist = await api.fetchHistory(pairing.url, pairing.token);
+      const list = Array.isArray(hist && hist.messages) ? hist.messages : hist;
+      renderHistory(list);
+      lastHistorySyncAt = Date.now();
+      httpReachable = true;
+      if (!silent) showToast("Chat synced");
+      return true;
+    } catch (err) {
+      if (!silent) showToast(err.message || "Could not load history");
+      return false;
+    } finally {
+      syncingHistory = false;
+      if (el.btnRefresh) {
+        el.btnRefresh.disabled = false;
+        el.btnRefresh.textContent = "Refresh";
+      }
+    }
+  }
+
+  function handleAppResume() {
+    if (!pairing || !el.screenChat.classList.contains("active")) return;
+    refreshHttpStatus({ silent: true });
+    syncHistory({ silent: true });
+    if (!ws || (ws.readyState !== WebSocket.OPEN && ws.readyState !== WebSocket.CONNECTING)) {
+      connectWs();
+    }
+  }
+
   async function enterChat() {
     if (!pairing) return switchScreen("pair");
     switchScreen("chat");
@@ -257,12 +298,7 @@
     updateVoiceToggleUI();
     const ok = await refreshHttpStatus({ silent: false });
     if (ok) {
-      try {
-        const hist = await api.fetchHistory(pairing.url, pairing.token);
-        renderHistory(hist.messages || hist);
-      } catch (err) {
-        showToast(err.message || "Could not load history");
-      }
+      await syncHistory({ silent: true, force: true });
     }
     connectWs();
     clearInterval(statusPollTimer);
@@ -307,7 +343,13 @@
     ws.onmessage = (ev) => {
       try {
         const msg = JSON.parse(ev.data);
-        if (msg.type === "state") {
+        if (msg.type === "snapshot") {
+          const snap = msg.data && Array.isArray(msg.data.messages) ? msg.data.messages : (Array.isArray(msg.data) ? msg.data : null);
+          if (snap && !sending && !activeRecorder) {
+            renderHistory(snap);
+            lastHistorySyncAt = Date.now();
+          }
+        } else if (msg.type === "state") {
           setCortanaState(msg.state || "idle");
         } else if (msg.type === "message" && msg.text) {
           if (msg.source === "mobile" && sending) return;
@@ -515,6 +557,19 @@
     stopCurrentAudio();
     if (activeRecorder) toggleMic();
   });
+
+  if (el.btnRefresh) {
+    el.btnRefresh.addEventListener("click", () => {
+      refreshHttpStatus({ silent: true });
+      syncHistory({ silent: false, force: true });
+    });
+  }
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") handleAppResume();
+  });
+  window.addEventListener("focus", handleAppResume);
+  window.addEventListener("pageshow", handleAppResume);
 
   el.btnVoiceToggle.addEventListener("click", () => {
     speakReplies = !speakReplies;

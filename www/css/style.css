@@ -152,6 +152,7 @@ html, body {
   border-bottom: 2px solid var(--border-bright);
 }
 .hud-tab.toggle-on { color: var(--cyan); }
+.hud-tab:disabled { opacity: 0.6; cursor: default; }
 
 /* PAIRING BODY */
 .panel-divider { height: 2px; background: linear-gradient(90deg, var(--cyan), transparent); opacity: 0.5; }
