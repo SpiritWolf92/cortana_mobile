@@ -1,0 +1,486 @@
+(() => {
+  const STORAGE_KEY = "cortana_mobile_pairing_v1";
+  const VOICE_KEY = "cortana_mobile_speak_v1";
+  const api = window.CORTANA_API;
+
+  const $ = (id) => document.getElementById(id);
+  const el = {
+    screenPair: $("screen-pair"),
+    screenChat: $("screen-chat"),
+    btnScanQr: $("btn-scan-qr"),
+    scannerBox: $("scanner-box"),
+    qrVideo: $("qr-video"),
+    scannerStatus: $("scanner-status"),
+    btnStopScan: $("btn-stop-scan"),
+    btnToggleManual: $("btn-toggle-manual"),
+    manualForm: $("manual-form"),
+    inputUrl: $("input-url"),
+    inputToken: $("input-token"),
+    pairError: $("pair-error"),
+    statusOrb: $("status-orb"),
+    statusText: $("status-text"),
+    chatSerial: $("chat-serial"),
+    connDot: $("conn-dot"),
+    connLabel: $("conn-label"),
+    voiceState: $("voice-state"),
+    telemetry1: $("telemetry-line1"),
+    telemetry2: $("telemetry-line2"),
+    btnVoiceToggle: $("btn-voice-toggle"),
+    btnOpenSettings: $("btn-open-settings"),
+    settingsBackdrop: $("settings-backdrop"),
+    btnCloseSettings: $("btn-close-settings"),
+    metaUrl: $("meta-url"),
+    metaToken: $("meta-token"),
+    metaVersion: $("meta-version"),
+    btnReconnect: $("btn-reconnect"),
+    btnUnpair: $("btn-unpair"),
+    chatLog: $("chat-log"),
+    emptyState: $("empty-state"),
+    toast: $("toast"),
+    chatInput: $("chat-input"),
+    btnSend: $("btn-send"),
+    btnMic: $("btn-mic"),
+    btnStopVoice: $("btn-stop-voice")
+  };
+
+  let pairing = loadPairing();
+  let speakReplies = localStorage.getItem(VOICE_KEY) !== "false";
+  let ws = null;
+  let reconnectTimer = null;
+  let scanStream = null;
+  let scanTimer = null;
+  let activeRecorder = null;
+  let currentAudio = null;
+  let streamingNode = null;
+  let sending = false;
+
+  function loadPairing() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return null;
+      const obj = JSON.parse(raw);
+      return obj && obj.url && obj.token ? obj : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function savePairing(p) {
+    pairing = { url: api.normalizeUrl(p.url), token: String(p.token).trim(), version: p.version || "" };
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(pairing));
+  }
+
+  function clearPairing() {
+    pairing = null;
+    localStorage.removeItem(STORAGE_KEY);
+    disconnectWs();
+  }
+
+  function showToast(msg) {
+    el.toast.textContent = msg;
+    el.toast.classList.remove("hidden");
+    clearTimeout(showToast._t);
+    showToast._t = setTimeout(() => el.toast.classList.add("hidden"), 2400);
+  }
+
+  function setError(msg) {
+    if (!msg) {
+      el.pairError.textContent = "";
+      el.pairError.classList.add("hidden");
+      return;
+    }
+    el.pairError.textContent = msg;
+    el.pairError.classList.remove("hidden");
+  }
+
+  function setConn(state, label) {
+    el.connDot.dataset.conn = state;
+    el.connLabel.innerHTML = `<span class="conn-dot" id="conn-dot" data-conn="${state}"></span> ${label}`;
+    el.connDot = el.connLabel.querySelector(".conn-dot");
+  }
+
+  function setCortanaState(state) {
+    const s = ["idle", "listening", "thinking", "speaking"].includes(state) ? state : "idle";
+    el.statusOrb.dataset.state = s;
+    el.statusText.textContent = s === "idle" ? "READY" : s.toUpperCase();
+  }
+
+  function updateVoiceToggleUI() {
+    el.btnVoiceToggle.textContent = speakReplies ? "Voice: ON" : "Voice: OFF";
+    el.btnVoiceToggle.classList.toggle("toggle-on", speakReplies);
+    el.btnVoiceToggle.setAttribute("aria-pressed", String(speakReplies));
+  }
+
+  function switchScreen(name) {
+    el.screenPair.classList.toggle("active", name === "pair");
+    el.screenChat.classList.toggle("active", name === "chat");
+  }
+
+  function stopCurrentAudio() {
+    if (currentAudio) {
+      currentAudio.pause();
+      currentAudio = null;
+    }
+    el.voiceState.textContent = "Voice · ready";
+    if (el.statusOrb.dataset.state === "speaking") setCortanaState("idle");
+  }
+
+  function playBase64Wav(b64) {
+    if (!b64) return;
+    stopCurrentAudio();
+    try {
+      const bin = atob(b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const blob = new Blob([bytes], { type: "audio/wav" });
+      const url = URL.createObjectURL(blob);
+      const audio = new Audio(url);
+      currentAudio = audio;
+      setCortanaState("speaking");
+      el.voiceState.textContent = "Voice · speaking";
+      audio.onended = () => {
+        URL.revokeObjectURL(url);
+        if (currentAudio === audio) {
+          currentAudio = null;
+          el.voiceState.textContent = "Voice · ready";
+          setCortanaState("idle");
+        }
+      };
+      audio.onerror = () => {
+        URL.revokeObjectURL(url);
+        el.voiceState.textContent = "Voice · playback error";
+      };
+      audio.play().catch(() => showToast("Tap Reply Audio to play voice"));
+    } catch (_) {
+      showToast("Invalid audio payload");
+    }
+  }
+
+  function appendMessage(role, text, audioBase64 = null) {
+    el.emptyState.classList.add("hidden");
+    const item = document.createElement("div");
+    item.className = `msg ${role === "user" ? "user" : "assistant"}`;
+
+    const head = document.createElement("div");
+    head.className = "msg-role";
+    const label = document.createElement("span");
+    label.textContent = role === "user" ? "You" : "Cortana";
+    head.appendChild(label);
+
+    if (role !== "user" && audioBase64) {
+      const play = document.createElement("button");
+      play.type = "button";
+      play.className = "play-btn";
+      play.textContent = "Play";
+      play.addEventListener("click", () => playBase64Wav(audioBase64));
+      head.appendChild(play);
+    }
+
+    const body = document.createElement("div");
+    body.className = "msg-body";
+    body.textContent = text || "";
+
+    item.appendChild(head);
+    item.appendChild(body);
+    el.chatLog.appendChild(item);
+    el.chatLog.scrollTop = el.chatLog.scrollHeight;
+    return { item, body, head };
+  }
+
+  function renderHistory(messages) {
+    el.chatLog.querySelectorAll(".msg").forEach((n) => n.remove());
+    if (!Array.isArray(messages) || messages.length === 0) {
+      el.emptyState.classList.remove("hidden");
+      return;
+    }
+    el.emptyState.classList.add("hidden");
+    for (const m of messages) {
+      appendMessage(m.role || "assistant", m.text || m.content || "", m.audioBase64 || null);
+    }
+  }
+
+  function updateSettingsMeta() {
+    if (!pairing) return;
+    el.metaUrl.textContent = pairing.url;
+    el.metaToken.textContent = pairing.token.length > 8 ? `${pairing.token.slice(0, 4)}…${pairing.token.slice(-4)}` : "••••";
+    el.metaVersion.textContent = pairing.version || "Connected";
+  }
+
+  async function enterChat() {
+    if (!pairing) return switchScreen("pair");
+    switchScreen("chat");
+    updateSettingsMeta();
+    updateVoiceToggleUI();
+    try {
+      const status = await api.fetchStatus(pairing.url, pairing.token);
+      if (status.version) {
+        pairing.version = status.version;
+        savePairing(pairing);
+        el.chatSerial.textContent = `SMART AI // ${status.serial || status.version} • MIRROR`;
+      }
+      if (status.contextSummary) el.telemetry2.textContent = status.contextSummary;
+      const hist = await api.fetchHistory(pairing.url, pairing.token);
+      renderHistory(hist.messages || hist);
+    } catch (err) {
+      showToast(err.message || "Could not reach PC");
+    }
+    connectWs();
+  }
+
+  function disconnectWs() {
+    clearTimeout(reconnectTimer);
+    if (ws) {
+      ws.onclose = null;
+      ws.close();
+      ws = null;
+    }
+  }
+
+  function connectWs() {
+    disconnectWs();
+    if (!pairing) return;
+    setConn("reconnecting", "Connecting…");
+    try {
+      ws = new WebSocket(api.wsUrl(pairing.url, pairing.token));
+    } catch (_) {
+      setConn("offline", "Offline");
+      return;
+    }
+
+    ws.onopen = () => {
+      setConn("online", "Mirrored · live");
+      el.telemetry1.textContent = "Ready · live two-way mirror active";
+    };
+
+    ws.onmessage = (ev) => {
+      try {
+        const msg = JSON.parse(ev.data);
+        if (msg.type === "state") {
+          setCortanaState(msg.state || "idle");
+        } else if (msg.type === "message" && msg.text) {
+          if (msg.source === "mobile" && sending) return;
+          appendMessage(msg.role || "assistant", msg.text, msg.audioBase64 || null);
+          if (msg.role === "assistant" && msg.audioBase64 && speakReplies) {
+            playBase64Wav(msg.audioBase64);
+          }
+        } else if (msg.type === "telemetry" && msg.summary) {
+          el.telemetry2.textContent = msg.summary;
+        } else if (msg.type === "error" && msg.message) {
+          showToast(msg.message);
+        }
+      } catch (_) {}
+    };
+
+    ws.onclose = () => {
+      setConn("reconnecting", "Reconnecting…");
+      reconnectTimer = setTimeout(connectWs, 3500);
+    };
+
+    ws.onerror = () => {
+      setConn("offline", "PC unreachable");
+    };
+  }
+
+  async function tryConnect(url, token) {
+    setError("");
+    const cleanUrl = api.normalizeUrl(url);
+    const cleanToken = String(token || "").trim();
+    if (!cleanUrl || !cleanToken) {
+      setError("Both PC address and pairing token are required.");
+      return;
+    }
+    try {
+      const status = await api.fetchStatus(cleanUrl, cleanToken);
+      savePairing({ url: cleanUrl, token: cleanToken, version: status.version || "" });
+      stopScanner();
+      await enterChat();
+    } catch (err) {
+      setError(`Connection failed: ${err.message}`);
+    }
+  }
+
+  function parseQrPayload(raw) {
+    const trimmed = String(raw || "").trim();
+    try {
+      const obj = JSON.parse(trimmed);
+      if (obj.url && obj.token) return { url: obj.url, token: obj.token };
+    } catch (_) {}
+    if (trimmed.includes("token=")) {
+      try {
+        const u = new URL(trimmed);
+        const token = u.searchParams.get("token");
+        u.searchParams.delete("token");
+        if (token) return { url: u.origin + u.pathname.replace(/\/$/, ""), token };
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  async function startScanner() {
+    setError("");
+    if (!("BarcodeDetector" in window)) {
+      el.manualForm.classList.remove("hidden");
+      setError("Camera QR detector is unavailable in this browser. Paste your URL and token below (works natively inside the Android APK).");
+      return;
+    }
+    try {
+      scanStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+      el.qrVideo.srcObject = scanStream;
+      await el.qrVideo.play();
+      el.scannerBox.classList.remove("hidden");
+      const detector = new BarcodeDetector({ formats: ["qr_code"] });
+      scanTimer = setInterval(async () => {
+        if (!scanStream) return;
+        try {
+          const codes = await detector.detect(el.qrVideo);
+          if (codes.length > 0) {
+            const parsed = parseQrPayload(codes[0].rawValue);
+            if (parsed) {
+              el.scannerStatus.textContent = "QR DETECTED · CONNECTING…";
+              await tryConnect(parsed.url, parsed.token);
+            }
+          }
+        } catch (_) {}
+      }, 300);
+    } catch (err) {
+      setError(`Camera unavailable: ${err.message}`);
+    }
+  }
+
+  function stopScanner() {
+    clearInterval(scanTimer);
+    scanTimer = null;
+    if (scanStream) {
+      scanStream.getTracks().forEach((t) => t.stop());
+      scanStream = null;
+    }
+    el.qrVideo.srcObject = null;
+    el.scannerBox.classList.add("hidden");
+  }
+
+  async function sendText() {
+    const text = el.chatInput.value.trim();
+    if (!text || !pairing || sending) return;
+    sending = true;
+    el.chatInput.value = "";
+    appendMessage("user", text);
+    streamingNode = appendMessage("assistant", "");
+    setCortanaState("thinking");
+    el.telemetry1.textContent = "Thinking · routed through Windows Cortana…";
+
+    try {
+      const res = await api.sendChat(pairing.url, pairing.token, text, {
+        speak: speakReplies,
+        onDelta: (_chunk, full) => {
+          if (streamingNode) streamingNode.body.textContent = full;
+          el.chatLog.scrollTop = el.chatLog.scrollHeight;
+        }
+      });
+      if (streamingNode && res.reply) streamingNode.body.textContent = res.reply;
+      if (res.audioBase64) {
+        if (streamingNode) {
+          const play = document.createElement("button");
+          play.type = "button";
+          play.className = "play-btn";
+          play.textContent = "Play";
+          play.addEventListener("click", () => playBase64Wav(res.audioBase64));
+          streamingNode.head.appendChild(play);
+        }
+        if (speakReplies) playBase64Wav(res.audioBase64);
+      }
+      el.telemetry1.textContent = "Ready · live two-way mirror active";
+    } catch (err) {
+      if (streamingNode) streamingNode.body.textContent = `[Connection error: ${err.message}]`;
+      showToast(err.message);
+    } finally {
+      sending = false;
+      streamingNode = null;
+      if (el.statusOrb.dataset.state === "thinking") setCortanaState("idle");
+    }
+  }
+
+  async function toggleMic() {
+    if (!pairing) return;
+    if (activeRecorder) {
+      el.btnMic.classList.remove("recording");
+      el.btnMic.textContent = "Push to talk";
+      el.voiceState.textContent = "Voice · transcribing on PC…";
+      setCortanaState("thinking");
+      try {
+        const wav = await activeRecorder.stop();
+        activeRecorder = null;
+        const res = await api.sendVoiceWav(pairing.url, pairing.token, wav, { speak: speakReplies });
+        if (res.transcript) appendMessage("user", res.transcript);
+        if (res.reply) appendMessage("assistant", res.reply, res.audioBase64 || null);
+        if (res.audioBase64 && speakReplies) playBase64Wav(res.audioBase64);
+        else el.voiceState.textContent = "Voice · ready";
+      } catch (err) {
+        showToast(err.message || "Voice upload failed");
+        el.voiceState.textContent = "Voice · ready";
+      } finally {
+        if (el.statusOrb.dataset.state === "thinking") setCortanaState("idle");
+      }
+      return;
+    }
+
+    stopCurrentAudio();
+    try {
+      activeRecorder = await window.CortanaWav.startRecording();
+      el.btnMic.classList.add("recording");
+      el.btnMic.textContent = "Finish & send";
+      el.voiceState.textContent = "Voice · listening (16 kHz)";
+      setCortanaState("listening");
+    } catch (err) {
+      showToast(`Mic error: ${err.message}`);
+    }
+  }
+
+  // Wire events
+  el.btnScanQr.addEventListener("click", startScanner);
+  el.btnStopScan.addEventListener("click", stopScanner);
+  el.btnToggleManual.addEventListener("click", () => el.manualForm.classList.toggle("hidden"));
+  el.manualForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    tryConnect(el.inputUrl.value, el.inputToken.value);
+  });
+
+  el.btnSend.addEventListener("click", sendText);
+  el.chatInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      sendText();
+    }
+  });
+
+  el.btnMic.addEventListener("click", toggleMic);
+  el.btnStopVoice.addEventListener("click", () => {
+    stopCurrentAudio();
+    if (activeRecorder) toggleMic();
+  });
+
+  el.btnVoiceToggle.addEventListener("click", () => {
+    speakReplies = !speakReplies;
+    localStorage.setItem(VOICE_KEY, String(speakReplies));
+    updateVoiceToggleUI();
+    if (!speakReplies) stopCurrentAudio();
+  });
+
+  el.btnOpenSettings.addEventListener("click", () => {
+    updateSettingsMeta();
+    el.settingsBackdrop.classList.remove("hidden");
+  });
+  el.btnCloseSettings.addEventListener("click", () => el.settingsBackdrop.classList.add("hidden"));
+  el.btnReconnect.addEventListener("click", () => {
+    el.settingsBackdrop.classList.add("hidden");
+    enterChat();
+  });
+  el.btnUnpair.addEventListener("click", () => {
+    el.settingsBackdrop.classList.add("hidden");
+    clearPairing();
+    setError("");
+    switchScreen("pair");
+  });
+
+  if (pairing) enterChat();
+  else switchScreen("pair");
+})();
