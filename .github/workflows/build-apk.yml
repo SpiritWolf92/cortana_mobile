@@ -108,6 +108,11 @@ jobs:
           sha256sum /tmp/whisper.tar.bz2
           if [ "$WHISPER_MODEL" = "tiny.en" ]; then
             echo "2bd6cf965c8bb3e068ef9fa2191387ee63a9dfa2a4e37582a8109641c20005dd  /tmp/whisper.tar.bz2" | sha256sum -c -
+          elif [ "$WHISPER_MODEL" = "base.en" ]; then
+            echo "475bc7052ce299c007f6d5d5407ba8601f819a2867f6eecee510ed17df581542  /tmp/whisper.tar.bz2" | sha256sum -c -
+          else
+            echo "Unsupported Whisper model: $WHISPER_MODEL" >&2
+            exit 1
           fi
           rm -rf /tmp/whisper_extract && mkdir -p /tmp/whisper_extract
           tar -xjf /tmp/whisper.tar.bz2 -C /tmp/whisper_extract
