@@ -336,6 +336,38 @@ jobs:
               android:widgetCategory="home_screen" />
           """)
 
+          def spin_ring_xml(start_hex, center_hex, end_hex, speed_deg=360, reverse=False):
+              from_d = speed_deg if reverse else 0
+              to_d = 0 if reverse else speed_deg
+              return f"""
+              <?xml version="1.0" encoding="utf-8"?>
+              <rotate xmlns:android="http://schemas.android.com/apk/res/android"
+                  android:fromDegrees="{from_d}"
+                  android:pivotX="50%"
+                  android:pivotY="50%"
+                  android:toDegrees="{to_d}">
+                  <shape
+                      android:innerRadiusRatio="2.45"
+                      android:shape="ring"
+                      android:thicknessRatio="24"
+                      android:useLevel="false">
+                      <gradient
+                          android:centerColor="{center_hex}"
+                          android:centerY="0.50"
+                          android:endColor="{end_hex}"
+                          android:startColor="{start_hex}"
+                          android:type="sweep"
+                          android:useLevel="false" />
+                  </shape>
+              </rotate>
+              """
+
+          write_res("drawable/orb_spin_idle.xml", spin_ring_xml("#004FC3F7", "#884FC3F7", "#FFE1F5FE", 360, False))
+          write_res("drawable/orb_spin_listen.xml", spin_ring_xml("#0000E676", "#AA00E676", "#FFFFFFFF", 720, False))
+          write_res("drawable/orb_spin_think.xml", spin_ring_xml("#00FFB300", "#CCFFD54F", "#FFFFFFFF", 1080, True))
+          write_res("drawable/orb_spin_speak.xml", spin_ring_xml("#0081D4FA", "#DD4FC3F7", "#FFFFFFFF", 720, False))
+          write_res("drawable/orb_spin_error.xml", spin_ring_xml("#00EF5350", "#AAEF5350", "#FFFFCDD2", 360, True))
+
           write_res("layout/cortana_orb_widget.xml", """
           <?xml version="1.0" encoding="utf-8"?>
           <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
@@ -352,6 +384,51 @@ jobs:
                   android:contentDescription="Cortana Plasma Orb"
                   android:scaleType="fitCenter"
                   android:src="@drawable/orb_idle" />
+
+              <ProgressBar
+                  android:id="@+id/orb_spin_idle"
+                  style="?android:attr/progressBarStyleLarge"
+                  android:layout_width="match_parent"
+                  android:layout_height="match_parent"
+                  android:indeterminate="true"
+                  android:indeterminateDrawable="@drawable/orb_spin_idle"
+                  android:visibility="visible" />
+
+              <ProgressBar
+                  android:id="@+id/orb_spin_listen"
+                  style="?android:attr/progressBarStyleLarge"
+                  android:layout_width="match_parent"
+                  android:layout_height="match_parent"
+                  android:indeterminate="true"
+                  android:indeterminateDrawable="@drawable/orb_spin_listen"
+                  android:visibility="gone" />
+
+              <ProgressBar
+                  android:id="@+id/orb_spin_think"
+                  style="?android:attr/progressBarStyleLarge"
+                  android:layout_width="match_parent"
+                  android:layout_height="match_parent"
+                  android:indeterminate="true"
+                  android:indeterminateDrawable="@drawable/orb_spin_think"
+                  android:visibility="gone" />
+
+              <ProgressBar
+                  android:id="@+id/orb_spin_speak"
+                  style="?android:attr/progressBarStyleLarge"
+                  android:layout_width="match_parent"
+                  android:layout_height="match_parent"
+                  android:indeterminate="true"
+                  android:indeterminateDrawable="@drawable/orb_spin_speak"
+                  android:visibility="gone" />
+
+              <ProgressBar
+                  android:id="@+id/orb_spin_error"
+                  style="?android:attr/progressBarStyleLarge"
+                  android:layout_width="match_parent"
+                  android:layout_height="match_parent"
+                  android:indeterminate="true"
+                  android:indeterminateDrawable="@drawable/orb_spin_error"
+                  android:visibility="gone" />
           </FrameLayout>
           """)
 
@@ -606,6 +683,15 @@ jobs:
                   private static RemoteViews buildViews(Context context, int drawableResId) {
                       RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.cortana_orb_widget);
                       views.setImageViewResource(R.id.orb_image, drawableResId);
+                      int activeSpin = R.id.orb_spin_idle;
+                      if (drawableResId == R.drawable.orb_listen_0 || drawableResId == R.drawable.orb_listen_1 || drawableResId == R.drawable.orb_listen_2 || drawableResId == R.drawable.orb_listen_3) activeSpin = R.id.orb_spin_listen;
+                      else if (drawableResId == R.drawable.orb_think_0 || drawableResId == R.drawable.orb_think_1 || drawableResId == R.drawable.orb_think_2 || drawableResId == R.drawable.orb_think_3) activeSpin = R.id.orb_spin_think;
+                      else if (drawableResId == R.drawable.orb_speak_0 || drawableResId == R.drawable.orb_speak_1 || drawableResId == R.drawable.orb_speak_2 || drawableResId == R.drawable.orb_speak_3) activeSpin = R.id.orb_spin_speak;
+                      else if (drawableResId == R.drawable.orb_error) activeSpin = R.id.orb_spin_error;
+                      int[] allSpins = {R.id.orb_spin_idle, R.id.orb_spin_listen, R.id.orb_spin_think, R.id.orb_spin_speak, R.id.orb_spin_error};
+                      for (int sid : allSpins) {
+                          views.setViewVisibility(sid, sid == activeSpin ? android.view.View.VISIBLE : android.view.View.GONE);
+                      }
                       Intent tapIntent = new Intent(context, CortanaOrbWidget.class);
                       tapIntent.setAction(ACTION_TAP);
                       int flags = PendingIntent.FLAG_UPDATE_CURRENT;
@@ -893,17 +979,31 @@ jobs:
                       ByteArrayOutputStream pcm = new ByteArrayOutputStream();
                       byte[] buf = new byte[4096];
                       long start = System.currentTimeMillis();
+                      boolean heardSpeech = false;
                       try {
                           recorder.startRecording();
                           while (recording.get() && (System.currentTimeMillis() - start) < MAX_RECORD_MS) {
                               int read = recorder.read(buf, 0, buf.length);
                               if (read > 0) {
                                   pcm.write(buf, 0, read);
+                                  if (!heardSpeech) {
+                                      for (int i = 0; i + 1 < read; i += 2) {
+                                          short s = (short) ((buf[i] & 0xFF) | (buf[i + 1] << 8));
+                                          if (Math.abs((int) s) >= 600) { heardSpeech = true; break; }
+                                      }
+                                  }
+                              }
+                              // Accidental-tap timeout: close cleanly after 5s if no speech is detected
+                              if (!heardSpeech && (System.currentTimeMillis() - start) >= 5000) {
+                                  break;
                               }
                           }
                       } finally {
                           try { recorder.stop(); } catch (Exception ignored) {}
                           recorder.release();
+                      }
+                      if (!heardSpeech) {
+                          return new byte[0];
                       }
                       byte[] rawPcm = pcm.toByteArray();
                       int maxAmp = 0;
@@ -952,7 +1052,11 @@ jobs:
                               String type = obj.optString("type", "");
                               if ("transcript".equals(type)) {
                                   sawTurn = true;
-                                  if (isDismissPhrase(obj.optString("text", ""))) { dismissedThisTurn = true; }
+                                  if (isDismissPhrase(obj.optString("text", ""))) {
+                                      dismissedThisTurn = true;
+                                      conn.disconnect();
+                                      return null;
+                                  }
                               } else if ("assistant.complete".equals(type)) {
                                   sawTurn = true;
                               } else if ("error".equals(type) || "voice.error".equals(type)) {
