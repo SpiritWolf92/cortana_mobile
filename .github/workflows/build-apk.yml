@@ -37,7 +37,9 @@ jobs:
           python3 tests/test_offline_v031.py
           python3 tests/test_v032.py
           python3 tests/test_v033.py
+          python3 tests/test_v034.py
           npm run test:ui
+          node tests/test_api_v034.cjs
           for f in www/js/*.js; do node --check "$f"; done
 
       - name: Add Android platform & sync web assets
@@ -81,11 +83,13 @@ jobs:
               f.write(line)
           print("Generated keywords.txt:", line.strip())
           PYEOF
+          curl -fsSL --retry 3 -o android/app/libs/spotify-app-remote.aar https://github.com/spotify/android-sdk/releases/download/v0.8.0-appremote_v2.1.0-auth/spotify-app-remote-release-0.8.0.aar
+          echo "b5a6dd880eaf01f63a871cba9ef7af77c341f8a94ffc8fdf2e9021f9a9d4c198  android/app/libs/spotify-app-remote.aar" | sha256sum -c -
           python3 - << 'PYEOF'
           from pathlib import Path
           g = Path("android/app/build.gradle")
           txt = g.read_text(encoding="utf-8")
-          dep = "    implementation files('libs/sherpa-onnx.aar')\n    implementation 'org.jetbrains.kotlin:kotlin-stdlib:1.7.20'"
+          dep = "    implementation files('libs/sherpa-onnx.aar')\n    implementation 'org.jetbrains.kotlin:kotlin-stdlib:1.7.20'\n    implementation files('libs/spotify-app-remote.aar')\n    implementation 'com.google.code.gson:gson:2.10.1'"
           if "libs/sherpa-onnx.aar" not in txt:
               marker = "dependencies {"
               idx = txt.index(marker) + len(marker)
@@ -140,6 +144,7 @@ jobs:
               "android.permission.POST_NOTIFICATIONS",
               "android.permission.SET_ALARM",
               "android.permission.SCHEDULE_EXACT_ALARM",
+              "android.permission.USE_FULL_SCREEN_INTENT",
               "android.permission.WAKE_LOCK",
               "android.permission.VIBRATE",
               "android.permission.RECEIVE_BOOT_COMPLETED",
@@ -201,6 +206,10 @@ jobs:
                   service.set(f"{ns}exported", "false")
                   service.set(f"{ns}foregroundServiceType", "microphone")
 
+              if not any(x.get(f"{ns}name")==".SpotifySetupActivity" for x in app.findall("activity")):
+                  ET.SubElement(app,"activity",{f"{ns}name":".SpotifySetupActivity",f"{ns}exported":"false",f"{ns}theme":"@android:style/Theme.Material.NoActionBar"})
+              if not any(x.get(f"{ns}name")==".AlarmActivity" for x in app.findall("activity")):
+                  ET.SubElement(app,"activity",{f"{ns}name":".AlarmActivity",f"{ns}exported":"false",f"{ns}excludeFromRecents":"true",f"{ns}showWhenLocked":"true",f"{ns}turnScreenOn":"true",f"{ns}theme":"@android:style/Theme.Material.NoActionBar",f"{ns}launchMode":"singleTop"})
               if not any(s.attrib.get(f"{ns}name") == ".AlarmRingingService" for s in app.findall("service")):
                   asvc = ET.SubElement(app, "service")
                   asvc.set(f"{ns}name", ".AlarmRingingService")
@@ -258,6 +267,21 @@ jobs:
               with open(os.path.join(res_base, rel_path), "w", encoding="utf-8") as f:
                   f.write(textwrap.dedent(content).lstrip())
 
+          # Replace default Capacitor launcher art for adaptive and legacy launchers.
+          shutil.copy2("native/launcher/foreground.xml",os.path.join(res_base,"drawable","cortana_launcher_foreground.xml"))
+          for density,size in [("mdpi",48),("hdpi",72),("xhdpi",96),("xxhdpi",144),("xxxhdpi",192)]:
+              dest=os.path.join(res_base,"mipmap-"+density)
+              os.makedirs(dest,exist_ok=True)
+              for icon in ("ic_launcher","ic_launcher_round"):
+                  for ext in (".webp",".xml"):
+                      old=os.path.join(dest,icon+ext)
+                      if os.path.exists(old): os.remove(old)
+                  shutil.copy2(f"native/launcher/icon-{size}.png",os.path.join(dest,icon+".png"))
+          os.makedirs(os.path.join(res_base,"mipmap-anydpi-v26"),exist_ok=True)
+          for icon in ("ic_launcher","ic_launcher_round"):
+              write_res("mipmap-anydpi-v26/"+icon+".xml",'<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android"><background android:drawable="@drawable/cortana_launcher_background"/><foreground android:drawable="@drawable/cortana_launcher_foreground"/><monochrome android:drawable="@drawable/cortana_launcher_foreground"/></adaptive-icon>')
+          write_res("drawable/cortana_launcher_background.xml",'<shape xmlns:android="http://schemas.android.com/apk/res/android"><solid android:color="#041321"/></shape>')
+          
           def frosted_bg(stroke_hex, glow_hex, fill_top, fill_bot, frost_hex):
               return f"""
               <?xml version="1.0" encoding="utf-8"?>
@@ -740,6 +764,11 @@ jobs:
                           out.put("lastExecutionAuthority", p.getString(KEY_LAST_AUTHORITY, "none"));
                           out.put("wakeWordStatus", p.getString(KEY_WAKE_WORD_STATUS, "stopped"));
                           out.put("wakeWordError", p.getString(KEY_WAKE_WORD_ERROR, ""));
+                          long age=android.os.SystemClock.elapsedRealtime()-p.getLong("wake_input_time",-100000L);
+                          out.put("spotifyAuthorized",p.getBoolean("spotify_authorized",false));
+                          out.put("wakeInput",p.getBoolean(KEY_WAKE_WORD,false)?(age>=0&&age<5000?p.getString("wake_input","Waiting for samples"):"No recent microphone samples"+(p.getLong("wake_last_hit",0)>0?" · previous trigger recorded":"")):"Off");
+                          android.app.NotificationManager full=context.getSystemService(android.app.NotificationManager.class);
+                          out.put("fullScreenAlarmAllowed",android.os.Build.VERSION.SDK_INT<34||(full!=null&&full.canUseFullScreenIntent()));
                           out.put("exactAlarmAllowed", CortanaAlarmStore.canScheduleExact(context));
                           android.app.NotificationManager nm = (android.app.NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
                           out.put("dndAllowed", android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.M || (nm != null && nm.isNotificationPolicyAccessGranted()));
@@ -927,6 +956,27 @@ jobs:
                   @JavascriptInterface
                   public void cancelAlarm(String id) {
                       CortanaAlarmStore.cancelAlarm(context, id);
+                  }
+
+                  @JavascriptInterface
+                  public void openSpotifySetup() {
+                      try {context.startActivity(new android.content.Intent(context,SpotifySetupActivity.class).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));}catch(Exception ignored){}
+                  }
+
+                  @JavascriptInterface
+                  public void requestFullScreenAlarmPermission() {
+                      if(android.os.Build.VERSION.SDK_INT>=34)try {
+                          android.content.Intent i=new android.content.Intent(android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,android.net.Uri.parse("package:"+context.getPackageName())).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                          context.startActivity(i);
+                      }catch(Exception ignored){}
+                  }
+
+                  @JavascriptInterface
+                  public void setWakePaused(boolean paused) {
+                      SharedPreferences p=context.getSharedPreferences(PREFS_NAME,Context.MODE_PRIVATE);
+                      if(!p.getBoolean(KEY_WAKE_WORD,false))return;
+                      android.content.Intent i=new android.content.Intent(context,CortanaVoiceService.class).setAction(CortanaVoiceService.ACTION_WAKE_PAUSE).putExtra("paused",paused);
+                      try{context.startService(i);}catch(Exception ignored){}
                   }
 
                   @JavascriptInterface
@@ -1221,6 +1271,7 @@ jobs:
                   public static final String ACTION_TOGGLE = "com.cortana.mobile.ACTION_WIDGET_TOGGLE";
                   public static final String ACTION_WAKE_ENABLE = "com.cortana.mobile.ACTION_WAKE_ENABLE";
                   public static final String ACTION_WAKE_DISABLE = "com.cortana.mobile.ACTION_WAKE_DISABLE";
+                  public static final String ACTION_WAKE_PAUSE = "com.cortana.mobile.ACTION_WAKE_PAUSE";
                   public static final String ACTION_SET_MUTE = "com.cortana.mobile.ACTION_SET_MUTE";
                   private static final String CHANNEL_ID = "cortana_voice_widget";
                   private static final int NOTIF_ID = 2042;
@@ -1323,7 +1374,7 @@ jobs:
 
                   @Override
                   public int onStartCommand(Intent intent, int flags, int startId) {
-                      String act = intent != null ? intent.getAction() : "";
+                      String act = intent != null ? intent.getAction() : (getSharedPreferences(WidgetBridge.PREFS_NAME,MODE_PRIVATE).getBoolean(WidgetBridge.KEY_WAKE_WORD,false)?ACTION_WAKE_ENABLE:"");
                       if (ACTION_WAKE_ENABLE.equals(act)) {
                           if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
                                   != PackageManager.PERMISSION_GRANTED) {
@@ -1360,6 +1411,10 @@ jobs:
                           if (wakeWord != null) wakeWord.stop();
                           if (!busy.get() && !recording.get()) stopForegroundAndSelf();
                           return START_NOT_STICKY;
+                      }
+                      if (ACTION_WAKE_PAUSE.equals(act)) {
+                          if(wakeWord!=null&&!busy.get()&&!recording.get())wakeWord.setPausedForTurn(intent.getBooleanExtra("paused",false));
+                          return START_STICKY;
                       }
                       if (ACTION_SET_MUTE.equals(act)) {
                           boolean m = intent != null && intent.getBooleanExtra("muted", false);
@@ -1749,15 +1804,19 @@ jobs:
                       if (isCancelled(myTurn)) return null;
                       SharedPreferences fpPrefs = getSharedPreferences(WidgetBridge.PREFS_NAME, MODE_PRIVATE);
                       boolean localFastPath = fpPrefs.getBoolean(WidgetBridge.KEY_LOCAL_FAST_PATH, true);
-                      boolean serverReachable = isServerReachableBeforeSend(baseUrl);
+                      boolean serverReachable = false;
+                      boolean reachabilityChecked = false;
 
                       // Local-first fast path: route supported device commands directly to Android native handlers
                       // even when online. Single execution authority per turn — matched commands NEVER go to server.
-                      if (localFastPath || !serverReachable) {
+                      String fastTranscript = "";
+                      {
                           long localStartMs = android.os.SystemClock.elapsedRealtime();
-                          String fastTranscript = offlineStt != null ? offlineStt.transcribeWav(wav) : "";
+                          fastTranscript = offlineStt != null ? offlineStt.transcribeWav(wav) : "";
+                          if (isDismissPhrase(fastTranscript) || looksLikeSelfEcho(fastTranscript, lastAssistantReply)) { dismissedThisTurn = true; return null; }
                           if (isCancelled(myTurn)) return null;
-                          OfflineCommandParser.ParsedCommand fastCmd = OfflineCommandParser.parse(fastTranscript);
+                          if(!localFastPath){serverReachable=isServerReachableBeforeSend(baseUrl);reachabilityChecked=true;}
+                          OfflineCommandParser.ParsedCommand fastCmd = (localFastPath || !serverReachable) ? OfflineCommandParser.parse(fastTranscript) : null;
                           if (fastCmd != null) {
                               String status = executeOfflineViaRouter(fastCmd);
                               long elapsedLocal = android.os.SystemClock.elapsedRealtime() - localStartMs;
@@ -1769,11 +1828,14 @@ jobs:
                                   .apply();
                               if ("succeeded".equals(status)) {
                                   if (offlineFeedback != null) offlineFeedback.confirm(fastCmd.confirmationText, true);
+                                  if (!reachabilityChecked) serverReachable=isServerReachableBeforeSend(baseUrl);
+                                  if (!serverReachable) dismissedThisTurn = true;
                                   return null;
                               }
                               if (offlineFeedback != null) offlineFeedback.confirm("Couldn't run that command: " + status + ".", false);
                               return "Local: " + status;
                           }
+                          if(!reachabilityChecked)serverReachable=isServerReachableBeforeSend(baseUrl);
                           if (!serverReachable) {
                               offlineActive = true;
                               lastExecutionAuthority = "offline_unavailable";
@@ -1790,7 +1852,8 @@ jobs:
                       lastExecutionAuthority = "server";
                       fpPrefs.edit().putString(WidgetBridge.KEY_LAST_AUTHORITY, "server").apply();
                       String cleanBase = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
-                      URL url = new URL(cleanBase + "/api/voice/in?speak=" + (speak ? "true" : "false"));
+                      boolean useTranscript = fastTranscript != null && !fastTranscript.trim().isEmpty();
+                      URL url = new URL(cleanBase + (useTranscript ? "/api/chat" : "/api/voice/in?speak=" + (speak ? "true" : "false")));
                       HttpURLConnection conn = (HttpURLConnection) url.openConnection();
                       activeConn = conn;
                       conn.setRequestMethod("POST");
@@ -1798,7 +1861,7 @@ jobs:
                       conn.setReadTimeout(90000);
                       conn.setDoOutput(true);
                       conn.setRequestProperty("Authorization", "Bearer " + token);
-                      conn.setRequestProperty("Content-Type", "audio/wav");
+                      conn.setRequestProperty("Content-Type", useTranscript ? "application/json" : "audio/wav");
                       conn.setRequestProperty("X-Cortana-Request-Id", DeviceProtocolClient.newRequestId());
                       SharedPreferences dp = getSharedPreferences(WidgetBridge.PREFS_NAME, MODE_PRIVATE);
                       if (dp.getBoolean(WidgetBridge.KEY_PHONE_ACTIONS, false) && protocolClient != null) {
@@ -1810,7 +1873,8 @@ jobs:
                       }
 
                       try (OutputStream out = conn.getOutputStream()) {
-                          out.write(wav);
+                          if (useTranscript) out.write(new JSONObject().put("text", fastTranscript).put("speak", speak).put("source", "mobile").toString().getBytes(StandardCharsets.UTF_8));
+                          else out.write(wav);
                           out.flush();
                       }
 

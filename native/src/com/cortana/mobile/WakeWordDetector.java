@@ -42,6 +42,7 @@ public class WakeWordDetector {
     private volatile String lastStatus = "stopped";
     private volatile String lastError = "";
     private Thread thread;
+    private volatile AudioRecord activeRecorder;
     private KeywordSpotter spotter;
 
     public WakeWordDetector(Context context, Callback callback) {
@@ -63,7 +64,7 @@ public class WakeWordDetector {
 
     public void setMuted(boolean isMuted) {
         muted.set(isMuted);
-        updateStatus(isMuted ? "muted" : (running.get() ? (paused.get() ? "paused" : "listening") : "stopped"));
+        updateStatus(isMuted ? "muted" : (running.get() ? (paused.get() ? "paused" : "starting") : "stopped"));
     }
 
     public void setPausedForTurn(boolean isPaused) {
@@ -71,7 +72,7 @@ public class WakeWordDetector {
         if (!isPaused) {
             suppressUntilMs = System.currentTimeMillis() + ECHO_COOLDOWN_MS;
         }
-        updateStatus(muted.get() ? "muted" : (running.get() ? (isPaused ? "paused" : "listening") : "stopped"));
+        updateStatus(muted.get() ? "muted" : (running.get() ? (isPaused ? "paused" : "starting") : "stopped"));
     }
 
     public void suppressAfterPlayback() {
@@ -79,7 +80,8 @@ public class WakeWordDetector {
     }
 
     public synchronized boolean start() {
-        if (running.get()) return true;
+        if (running.get() && thread != null && thread.isAlive()) return true;
+        if (thread != null && thread.isAlive()) return false;
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO)
                 != PackageManager.PERMISSION_GRANTED) {
             lastError = "Microphone permission required";
@@ -97,9 +99,9 @@ public class WakeWordDetector {
         }
         lastError = "";
         running.set(true);
-        updateStatus(muted.get() ? "muted" : "listening");
+        updateStatus(muted.get() ? "muted" : "starting");
         thread = new Thread(this::loop, "CortanaWakeWord");
-        thread.setPriority(Thread.MIN_PRIORITY + 1);
+        thread.setPriority(Thread.NORM_PRIORITY);
         thread.start();
         return true;
     }
@@ -108,14 +110,17 @@ public class WakeWordDetector {
         running.set(false);
         if (thread != null) {
             thread.interrupt();
-            thread = null;
+            AudioRecord ar=activeRecorder;
+            if(ar!=null){try{ar.stop();}catch(Exception ignored){}}
+            if(thread!=Thread.currentThread())try{thread.join(800);}catch(InterruptedException e){Thread.currentThread().interrupt();}
+            if(!thread.isAlive())thread=null;
         }
         updateStatus("stopped");
     }
 
     public synchronized void release() {
         stop();
-        if (spotter != null) {
+        if (spotter != null && (thread==null || !thread.isAlive())) {
             try { spotter.release(); } catch (Exception ignored) {}
             spotter = null;
         }
@@ -143,7 +148,7 @@ public class WakeWordDetector {
             config.setMaxActivePaths(4);
             config.setKeywordsFile(MODEL_DIR + "/keywords.txt");
             config.setKeywordsScore(1.5f);
-            config.setKeywordsThreshold(0.25f);
+            config.setKeywordsThreshold(0.20f);
             config.setNumTrailingBlanks(2);
 
             spotter = new KeywordSpotter(context.getAssets(), config);
@@ -191,12 +196,13 @@ public class WakeWordDetector {
 
         try {
             stream = spotter.createStream("");
+            long lastDiagnostic=0;int readFailures=0;int quietChunks=0;
             while (running.get() && !Thread.currentThread().isInterrupted()) {
                 if (muted.get() || paused.get() || System.currentTimeMillis() < suppressUntilMs) {
                     if (recorder != null) {
                         try { recorder.stop(); } catch (Exception ignored) {}
                         try { recorder.release(); } catch (Exception ignored) {}
-                        recorder = null;
+                        recorder = null;activeRecorder=null;
                         spotter.reset(stream);
                     }
                     try { Thread.sleep(150); } catch (InterruptedException e) { break; }
@@ -219,18 +225,39 @@ public class WakeWordDetector {
                         continue;
                     }
                     recorder.startRecording();
+                    activeRecorder=recorder;
+                    if(recorder.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING)throw new IllegalStateException("Microphone did not start");
                     lastError = "";
-                    updateStatus("listening");
+                    updateStatus("starting");
                 }
 
                 int read = recorder.read(pcm, 0, pcm.length);
                 if (read <= 0) {
+                    if(!running.get()||paused.get()||muted.get())continue;
+                    if(++readFailures>=20){lastError="Microphone read failed ("+read+")";updateStatus("mic_busy");try{recorder.release();}catch(Exception ignored){}recorder=null;activeRecorder=null;readFailures=0;}
                     try { Thread.sleep(30); } catch (InterruptedException e) { break; }
                     continue;
                 }
+                readFailures=0;int peak=0;
                 for (int i = 0; i < read; i++) {
                     samples[i] = pcm[i] / 32768.0f;
+                    peak=Math.max(peak,Math.abs((int)pcm[i]));
                 }
+                quietChunks=peak<8?quietChunks+1:0;
+                long now=android.os.SystemClock.elapsedRealtime();
+                boolean silenced=false;
+                if(android.os.Build.VERSION.SDK_INT>=29){
+                    android.media.AudioRecordingConfiguration cfg=recorder.getActiveRecordingConfiguration();
+                    silenced=cfg!=null&&cfg.isClientSilenced();
+                }
+                if(now-lastDiagnostic>1000){
+                    lastDiagnostic=now;
+                    String diag=silenced?"Android silenced microphone":quietChunks>=20?"No microphone signal":"Receiving audio · peak "+Math.round(peak*100f/32768f)+"%";
+                    context.getSharedPreferences(WidgetBridge.PREFS_NAME,Context.MODE_PRIVATE).edit()
+                        .putString("wake_input",diag).putLong("wake_input_time",now).apply();
+                    updateStatus(silenced?"mic_silenced":quietChunks>=20?"no_signal":"listening");
+                }
+                if(silenced)continue;
                 float[] chunk = (read == samples.length) ? samples : java.util.Arrays.copyOf(samples, read);
                 stream.acceptWaveform(chunk, SAMPLE_RATE);
                 while (spotter.isReady(stream)) {
@@ -239,8 +266,13 @@ public class WakeWordDetector {
                     if (hit != null && !hit.trim().isEmpty()) {
                         spotter.reset(stream);
                         if (!muted.get() && !paused.get() && System.currentTimeMillis() >= suppressUntilMs) {
-                            playActivationCue();
                             paused.set(true);
+                            // Release wake microphone BEFORE the command recorder starts.
+                            if(recorder!=null){try{recorder.stop();}catch(Exception ignored){}try{recorder.release();}catch(Exception ignored){}recorder=null;activeRecorder=null;}
+                            context.getSharedPreferences(WidgetBridge.PREFS_NAME,Context.MODE_PRIVATE).edit()
+                                .putLong("wake_last_hit",System.currentTimeMillis()).apply();
+                            updateStatus("triggered");
+                            playActivationCue();
                             suppressUntilMs = System.currentTimeMillis() + ECHO_COOLDOWN_MS;
                             if (callback != null) callback.onWakeWordDetected(hit.trim());
                             break;
@@ -251,8 +283,9 @@ public class WakeWordDetector {
         } catch (Throwable t) {
             String msg = t.getMessage();
             lastError = t.getClass().getSimpleName() + (msg != null && !msg.isEmpty() ? ": " + msg : "");
-            updateStatus("error");
+            if(running.get())updateStatus("error");
         } finally {
+            running.set(false);activeRecorder=null;
             if (recorder != null) {
                 try { recorder.stop(); } catch (Exception ignored) {}
                 try { recorder.release(); } catch (Exception ignored) {}

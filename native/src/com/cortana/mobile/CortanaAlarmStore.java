@@ -107,7 +107,7 @@ public class CortanaAlarmStore {
             JSONArray supplied=in.optJSONArray("dayMinutes"),times=new JSONArray();
             for(int d=0;d<7;d++){int t=supplied==null?-1:supplied.optInt(d,-1);if(t< -1||t>=1440)return "failed";times.put(t);}
             boolean openSpotify=in.optBoolean("openSpotify",false);
-            String spotify=in.optString("spotifyUri","").trim();
+            String spotify=SpotifyLink.normalize(in.optString("spotifyUri",""));
             if(openSpotify&&!spotify.matches("spotify:(playlist|track):[A-Za-z0-9]{22}"))return "failed";
             JSONObject o=new JSONObject();
             o.put("openSpotify",openSpotify);o.put("spotifyUri",openSpotify?spotify:"");

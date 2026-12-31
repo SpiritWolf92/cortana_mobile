@@ -643,3 +643,5 @@ html, body {
 .alarm-time-hero{gap:5px;padding:14px 6px;}
 .alarm-time-hero input[type="time"] {font-size:clamp(24px,7vw,34px);width:64%;min-width:0;}
 .alarm-time-hero input[type="time"]::-webkit-calendar-picker-indicator{padding:0;width:17px;opacity:.8;}
+
+.hub-brand{display:none}body:has(#prefs-backdrop:not(.hidden),#settings-backdrop:not(.hidden),#alarms-backdrop:not(.hidden),#alarm-editor:not(.hidden),#update-backdrop:not(.hidden)) .conversation-brand{display:none}body:has(#prefs-backdrop:not(.hidden),#settings-backdrop:not(.hidden),#alarms-backdrop:not(.hidden),#alarm-editor:not(.hidden),#update-backdrop:not(.hidden)) .hub-brand{display:block}

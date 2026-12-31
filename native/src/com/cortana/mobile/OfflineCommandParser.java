@@ -55,6 +55,7 @@ public class OfflineCommandParser {
         if (rawTranscript == null) return null;
         String s = rawTranscript.toLowerCase(Locale.US)
             .replaceAll("[,;]", " ")
+            .replaceAll("\\b([ap])\\.\\s*m\\.?(?=\\s|$|[!?])", "$1m")
             .replaceAll("[.,!?]+$", "")
             .replaceAll("\\s+", " ")
             .trim();

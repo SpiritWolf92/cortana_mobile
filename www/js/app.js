@@ -66,11 +66,13 @@
   let scanStream = null;
   let scanTimer = null;
   let activeRecorder = null;
+  let startingRecorder=false;
   let currentAudio = null;
   let streamingNode = null;
   let sending = false;
   let syncingHistory = false;
   let historySyncFinished = Promise.resolve();
+  let historyEpoch=0, chatsLoadEpoch=0;
 
   let audioQueue = [];
   let audioQueuePlaying = false;
@@ -210,11 +212,16 @@
     el.screenChat.classList.toggle("active", name === "chat");
   }
 
+  function pauseWake(paused) {
+    try { window.CortanaWidget?.setWakePaused?.(paused); } catch (_) {}
+  }
+
   function stopCurrentAudio() {
     if (currentAudio) {
       currentAudio.pause();
       currentAudio = null;
     }
+    if(!activeRecorder)pauseWake(false);
     el.voiceState.textContent = "Voice · ready";
     if (el.statusOrb.dataset.state === "speaking") setCortanaState("idle");
   }
@@ -229,6 +236,7 @@
       const blob = new Blob([bytes], { type: "audio/wav" });
       const url = URL.createObjectURL(blob);
       const audio = new Audio(url);
+      pauseWake(true);
       currentAudio = audio;
       setCortanaState("speaking");
       el.voiceState.textContent = "Voice · speaking";
@@ -236,17 +244,19 @@
         URL.revokeObjectURL(url);
         if (currentAudio === audio) {
           currentAudio = null;
+          pauseWake(false);
           el.voiceState.textContent = "Voice · ready";
           setCortanaState("idle");
         }
       };
       audio.onerror = () => {
         URL.revokeObjectURL(url);
+        pauseWake(false);
         el.voiceState.textContent = "Voice · playback error";
       };
-      audio.play().catch(() => showToast("Tap Reply Audio to play voice"));
+      audio.play().catch(() => {if(currentAudio===audio)currentAudio=null;pauseWake(false);URL.revokeObjectURL(url);showToast("Tap Reply Audio to play voice");});
     } catch (_) {
-      showToast("Invalid audio payload");
+      pauseWake(false);showToast("Invalid audio payload");
     }
   }
 
@@ -359,6 +369,7 @@
     const now = Date.now();
     if (!force && now - lastHistorySyncAt < 2000) return false;
     syncingHistory = true;
+    const epoch=historyEpoch, paired=pairing;
     let finishHistorySync;
     historySyncFinished = new Promise(resolve => { finishHistorySync = resolve; });
     if (el.btnRefresh) {
@@ -367,6 +378,7 @@
     }
     try {
       const hist = await api.fetchHistory(pairing.url, pairing.token);
+      if(epoch!==historyEpoch||pairing!==paired||offlineMode)return false;
       const list = Array.isArray(hist && hist.messages) ? hist.messages : hist;
       renderHistory(list);
       lastHistorySyncAt = Date.now();
@@ -665,6 +677,7 @@
   }
 
   async function toggleMic() {
+    if(startingRecorder)return;
     if (activeRecorder) {
       el.btnMic.classList.remove("recording");
       el.btnMic.textContent = "Push to talk";
@@ -711,14 +724,16 @@
           return;
         }
 
-        el.voiceState.textContent = "Voice · transcribing on PC…";
+        el.voiceState.textContent = offlineTranscript ? "Voice · sending transcript…" : "Voice · transcribing on PC…";
         const srvStart = Date.now();
-        const res = await api.sendVoiceWav(pairing.url, pairing.token, wav, { speak: speakReplies });
+        const res = offlineTranscript
+          ? await api.sendChat(pairing.url, pairing.token, offlineTranscript, { speak: speakReplies })
+          : await api.sendVoiceWav(pairing.url, pairing.token, wav, { speak: speakReplies });
         const srvMs = Math.max(0, Date.now() - srvStart);
         if (wb && typeof wb.recordServerLatency === "function") {
           try { wb.recordServerLatency(srvMs); } catch (_) {}
         }
-        if (res.transcript) appendMessage("user", res.transcript);
+        if (offlineTranscript || res.transcript) appendMessage("user", offlineTranscript || res.transcript);
         if (res.reply) appendMessage("assistant", res.reply, res.audioBase64 || null);
         if (res.audioBase64 && speakReplies) playBase64Wav(res.audioBase64);
         else el.voiceState.textContent = "Voice · ready";
@@ -728,21 +743,27 @@
         showToast(err.message || "Voice upload failed");
         el.voiceState.textContent = "Voice · ready";
       } finally {
+        if (!currentAudio) pauseWake(false);
         if (el.statusOrb.dataset.state === "thinking") setCortanaState("idle");
       }
       return;
     }
 
     stopCurrentAudio();
+    startingRecorder=true;
     try {
+      pauseWake(true);
+      // Allow the native 100ms capture loop to relinquish its microphone.
+      await new Promise(r=>setTimeout(r,200));
       activeRecorder = await window.CortanaWav.startRecording();
       el.btnMic.classList.add("recording");
       el.btnMic.textContent = "Finish & send";
       el.voiceState.textContent = "Voice · listening (16 kHz)";
       setCortanaState("listening");
     } catch (err) {
+      pauseWake(false);
       showToast(`Mic error: ${err.message}`);
-    }
+    } finally {startingRecorder=false;}
   }
 
   // Wire events
@@ -834,9 +855,11 @@
     el.chatsBackdrop.classList.remove("hidden");
     if (offlineMode || !pairing) { el.chatsList.textContent="Current: Offline console"; showChatsError("Initialize PC Link to switch saved conversations."); return; }
     showChatsError("");
+    const epoch=++chatsLoadEpoch,paired=pairing;
     el.chatsList.innerHTML = '<div class="chats-empty">Loading conversations…</div>';
     try {
       const data = await api.fetchSessions(pairing.url, pairing.token);
+      if(epoch!==chatsLoadEpoch||paired!==pairing||el.chatsBackdrop.classList.contains("hidden"))return;
       if (data && data.unsupported) {
         el.chatsList.innerHTML = '<div class="chats-empty">Update PC Cortana to enable conversation switching.</div>';
         return;
@@ -871,7 +894,7 @@
               showChatsError("Conversation unavailable. Close and reopen Chats to refresh.");
               return;
             }
-            el.chatsBackdrop.classList.add("hidden");
+            el.chatsBackdrop.classList.add("hidden");historyEpoch++;
             await syncHistory({ silent: false, force: true });
           } catch (err) {
             showChatsError(err.message === "HTTP 409" ? "Cortana is busy. Try again after her response." : `Switch failed: ${err.message}`);
@@ -880,13 +903,15 @@
         el.chatsList.appendChild(btn);
       }
     } catch (err) {
+      if(epoch!==chatsLoadEpoch||paired!==pairing||el.chatsBackdrop.classList.contains("hidden"))return;
       el.chatsList.textContent = "";
       showChatsError(`Failed to load: ${err.message}`);
+      const retry=document.createElement("button");retry.type="button";retry.className="unsc-btn btn-block";retry.textContent="Retry loading conversations";retry.addEventListener("click",openChatsDrawer);el.chatsList.appendChild(retry);
     }
   }
 
   if (el.btnChats) el.btnChats.addEventListener("click", openChatsDrawer);
-  if (el.btnCloseChats) el.btnCloseChats.addEventListener("click", () => el.chatsBackdrop.classList.add("hidden"));
+  if (el.btnCloseChats) el.btnCloseChats.addEventListener("click", () => {chatsLoadEpoch++;el.chatsBackdrop.classList.add("hidden");});
   if (el.btnNewChat) {
     el.btnNewChat.addEventListener("click", () => mutateChat(async () => {
       if (!pairing) return;
@@ -896,7 +921,7 @@
           showChatsError("Update PC Cortana to start new chats.");
           return;
         }
-        el.chatsBackdrop.classList.add("hidden");
+        el.chatsBackdrop.classList.add("hidden");historyEpoch++;
         await syncHistory({ silent: false, force: true });
       } catch (err) {
         showChatsError(err.message === "HTTP 409" ? "Cortana is busy. Try again after her response." : `New chat failed: ${err.message}`);
@@ -980,6 +1005,9 @@
 
         setBadge(badgeAlarm, !!st.exactAlarmAllowed);
         setBadge(badgeDnd, !!st.dndAllowed);
+        setBadge($("badge-perm-fullscreen"), !!st.fullScreenAlarmAllowed);
+        $("badge-spotify").textContent=st.spotifyAuthorized?"Connected":"Not connected";
+        $("meta-wake-input").textContent=st.wakeInput || "—";
         if (alarmsPermWarn) alarmsPermWarn.classList.toggle("hidden", !!st.exactAlarmAllowed);
 
         if (wStatus) {
@@ -993,7 +1021,7 @@
           } else if (wsCode === "muted") {
             wStatus.textContent = "Muted";
           } else {
-            wStatus.textContent = "Off";
+            wStatus.textContent = wsCode === "stopped" ? "Off" : wsCode.replace(/_/g," ");
           }
         }
 
@@ -1189,7 +1217,12 @@
         const payload={id:editing?.id||"",hour,minute,label:inputAlarmLabel.value.trim(),enabled:$("alarm-enabled").checked,repeatMask:mask,dayMinutes,
           toneUri:activeToneUri,toneTitle:activeToneTitle,volume:Number($("alarm-volume").value),snoozeMinutes:Number($("alarm-snooze").value),vibrate:$("alarm-vibrate").checked,
           openSpotify:$("alarm-spotify").checked,spotifyUri:$("alarm-spotify-uri").value.trim()};
-        if(payload.openSpotify&&!/^spotify:(playlist|track):[A-Za-z0-9]{22}$/.test(payload.spotifyUri)){showEditorError("Enter a valid Spotify playlist or track URI.");return;}
+        if(payload.openSpotify){
+          const raw=payload.spotifyUri;
+          const m=raw.match(/^https:\/\/open\.spotify\.com\/(playlist|track)\/([A-Za-z0-9]{22})(?:[?#][^\s]*)?$/i);
+          if(m)payload.spotifyUri="spotify:"+m[1].toLowerCase()+":"+m[2];
+          if(!/^spotify:(playlist|track):[A-Za-z0-9]{22}$/.test(payload.spotifyUri)){showEditorError("Enter a Spotify playlist or track link.");return;}
+        }
         let status=wb.saveAlarmJson(JSON.stringify(payload));
         if(status!=="succeeded"){showEditorError(status==="denied"?"Allow exact alarms in Settings first.":"Alarm could not be saved.");return;}
         closeEditor();refreshAlarmsUi(true);showToast("Alarm saved");
@@ -1228,6 +1261,8 @@
       if (wb && typeof wb.requestExactAlarmPermission === "function") wb.requestExactAlarmPermission();
     };
     if (btnAlarmPerm) btnAlarmPerm.addEventListener("click", openAlarmPerm);
+    $("btn-perm-fullscreen").addEventListener("click",()=>wb?.requestFullScreenAlarmPermission?.());
+    $("btn-spotify-setup").addEventListener("click",()=>wb?.openSpotifySetup?.());
     if (btnAlarmsOpenPerm) btnAlarmsOpenPerm.addEventListener("click", openAlarmPerm);
     if (btnDndPerm) btnDndPerm.addEventListener("click", () => {
       if (wb && typeof wb.requestDndPermission === "function") wb.requestDndPermission();

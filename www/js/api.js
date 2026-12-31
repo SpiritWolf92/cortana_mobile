@@ -61,56 +61,69 @@ window.CORTANA_API = {
     return Object.assign({}, ...objs);
   },
 
-  async fetchStatus(baseUrl, token) {
-    const res = await fetch(`${this.normalizeUrl(baseUrl)}${this.endpoints.status}`, {
-      headers: this.authHeaders(token)
+  // Bound both the HTTP handshake and response body; never replay mutations after timeout.
+  async _boundedJson(url, options, read, { timeoutMs = 10000, mutation = false } = {}) {
+    const controller = new AbortController();
+    let timer;
+    const deadline = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        reject(new Error(mutation ? "Timed out; PC may have received the request. Reopen Chats before retrying." : "PC did not respond in time. Try again."));
+      }, timeoutMs);
     });
-    if (!res.ok) throw new Error(`HTTP ${res.status} (${res.status === 401 ? "invalid token" : "unreachable"})`);
-    return this._readJsonFlexible(res);
+    try {
+      return await Promise.race([deadline, (async () => {
+        const res = await fetch(url, { ...options, signal: controller.signal });
+        return await read(res);
+      })()]);
+    } finally { clearTimeout(timer); }
+  },
+
+  async fetchStatus(baseUrl, token) {
+    return this._boundedJson(`${this.normalizeUrl(baseUrl)}${this.endpoints.status}`, { headers: this.authHeaders(token) }, async res => {
+      if (!res.ok) throw new Error(`HTTP ${res.status} (${res.status === 401 ? "invalid token" : "unreachable"})`);
+      return this._readJsonFlexible(res);
+    });
   },
 
   async fetchSessions(baseUrl, token) {
-    const res = await fetch(`${this.normalizeUrl(baseUrl)}/api/sessions`, {
-      headers: this.authHeaders(token)
+    return this._boundedJson(`${this.normalizeUrl(baseUrl)}/api/sessions`,{headers:this.authHeaders(token)},async res=>{
+      if (res.status === 404) return { unsupported: true, sessions: [] };
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return res.json();
     });
-    if (res.status === 404) return { unsupported: true, sessions: [] };
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return await res.json();
   },
 
   async selectSession(baseUrl, token, id) {
-    const res = await fetch(`${this.normalizeUrl(baseUrl)}/api/sessions/select`, {
-      method: "POST",
-      headers: this.authHeaders(token, { "Content-Type": "application/json" }),
-      body: JSON.stringify({ id })
-    });
-    if (res.status === 404) return { unsupported: true };
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return await res.json();
+    return this._boundedJson(`${this.normalizeUrl(baseUrl)}/api/sessions/select`,{
+      method:"POST",headers:this.authHeaders(token,{"Content-Type":"application/json"}),body:JSON.stringify({id})
+    },async res=>{
+      if(res.status===404)return {unsupported:true};
+      if(!res.ok)throw new Error(`HTTP ${res.status}`);
+      return res.json();
+    },{mutation:true});
   },
 
   async newSession(baseUrl, token) {
-    const res = await fetch(`${this.normalizeUrl(baseUrl)}/api/sessions/new`, {
-      method: "POST",
-      headers: this.authHeaders(token, { "Content-Type": "application/json" }),
-      body: JSON.stringify({})
-    });
-    if (res.status === 404) return { unsupported: true };
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return await res.json();
+    return this._boundedJson(`${this.normalizeUrl(baseUrl)}/api/sessions/new`,{
+      method:"POST",headers:this.authHeaders(token,{"Content-Type":"application/json"}),body:JSON.stringify({})
+    },async res=>{
+      if(res.status===404)return {unsupported:true};
+      if(!res.ok)throw new Error(`HTTP ${res.status}`);
+      return res.json();
+    },{mutation:true});
   },
 
   async fetchHistory(baseUrl, token) {
-    const res = await fetch(`${this.normalizeUrl(baseUrl)}${this.endpoints.history}`, {
-      headers: this.authHeaders(token)
+    return this._boundedJson(`${this.normalizeUrl(baseUrl)}${this.endpoints.history}`,{headers:this.authHeaders(token)},async res=>{
+      if(!res.ok)throw new Error(`History failed: HTTP ${res.status}`);
+      const rawText=await res.text();
+      const objs=this._parseObjectsFromText(rawText);
+      if(!objs.length)return {messages:[]};
+      if(objs.length===1)return objs[0];
+      const withMessages=objs.find(o=>o&&Array.isArray(o.messages));
+      return withMessages||{messages:objs.filter(o=>o&&(o.text||o.content||o.reply))};
     });
-    if (!res.ok) throw new Error(`History failed: HTTP ${res.status}`);
-    const rawText = await res.text();
-    const objs = this._parseObjectsFromText(rawText);
-    if (objs.length === 0) return { messages: [] };
-    if (objs.length === 1) return objs[0];
-    const withMessages = objs.find((o) => o && Array.isArray(o.messages));
-    return withMessages || { messages: objs.filter((o) => o && (o.text || o.content || o.reply)) };
   },
 
   newRequestId() {

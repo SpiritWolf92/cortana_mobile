@@ -26,6 +26,7 @@ public class AlarmRingingService extends Service {
     public static final String ACTION_START = "com.cortana.mobile.ACTION_ALARM_START";
     public static final String ACTION_DISMISS = "com.cortana.mobile.ACTION_ALARM_DISMISS";
     public static final String ACTION_SNOOZE = "com.cortana.mobile.ACTION_ALARM_SNOOZE";
+    public static final String ACTION_SPOTIFY_STATE="com.cortana.mobile.ACTION_SPOTIFY_STATE";
     private static final String CHANNEL_ID = "cortana_alarm_ring";
     private static final int NOTIF_ID = 2099;
 
@@ -42,11 +43,17 @@ public class AlarmRingingService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         String action = intent != null ? intent.getAction() : "";
+        if(ACTION_SPOTIFY_STATE.equals(action)){
+            if(validAction(intent)){if(intent.getBooleanExtra("verified",false)){if(player!=null){try{player.release();}catch(Exception ignored){}player=null;}}else if(player==null)startRinging();}
+            return START_NOT_STICKY;
+        }
         if (ACTION_DISMISS.equals(action)) {
+            if (!validAction(intent)) return START_NOT_STICKY;
             stopAlarmAndSelf();
             return START_NOT_STICKY;
         }
         if (ACTION_SNOOZE.equals(action)) {
+            if (!validAction(intent)) return START_NOT_STICKY;
             int minutes = CortanaAlarmStore.settings(this, currentId).optInt("snoozeMinutes", 5);
             if (CortanaAlarmStore.snooze(this, currentId, currentLabel, minutes)) stopAlarmAndSelf();
             return START_NOT_STICKY;
@@ -70,16 +77,20 @@ public class AlarmRingingService extends Service {
         }
         startRinging();
         // The independent system tone remains the authority; deep-linking does not prove playback.
-        Intent spotify = spotifyIntent();
-        if (spotify != null && networkValidated()) {
-            try { startActivity(spotify); } catch (Exception ignored) {}
-        }
+        // Spotify needs an authorized App Remote session to start actual playback.
+        // A deep link only opens content, and background launches may be blocked.
+        // Keep local alarm independent; the alarm activity offers an explicit Open Spotify action.
         return START_NOT_STICKY;
+    }
+
+    private boolean validAction(Intent i) {
+        String id=i.getStringExtra(CortanaAlarmStore.EXTRA_ALARM_ID);
+        return !currentId.isEmpty() && (id==null || currentId.equals(id));
     }
 
     private Intent spotifyIntent() {
         org.json.JSONObject cfg = CortanaAlarmStore.settings(this,currentId);
-        String uri=cfg.optString("spotifyUri","");
+        String uri=SpotifyLink.normalize(cfg.optString("spotifyUri",""));
         if (!cfg.optBoolean("openSpotify",false) || !uri.matches("spotify:(playlist|track):[A-Za-z0-9]{22}")) return null;
         return new Intent(Intent.ACTION_VIEW,Uri.parse(uri)).setPackage("com.spotify.music").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
     }
@@ -174,16 +185,16 @@ public class AlarmRingingService extends Service {
         int flags = PendingIntent.FLAG_UPDATE_CURRENT;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) flags |= PendingIntent.FLAG_IMMUTABLE;
 
-        Intent openIntent = new Intent(this, MainActivity.class);
+        Intent openIntent = new Intent(this, AlarmActivity.class);
         openIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         PendingIntent openPi = PendingIntent.getActivity(this, 1, openIntent, flags);
 
         Intent dismissIntent = new Intent(this, AlarmRingingService.class);
-        dismissIntent.setAction(ACTION_DISMISS);
+        dismissIntent.setAction(ACTION_DISMISS);dismissIntent.putExtra(CortanaAlarmStore.EXTRA_ALARM_ID,currentId);
         PendingIntent dismissPi = PendingIntent.getService(this, 2, dismissIntent, flags);
 
         Intent snoozeIntent = new Intent(this, AlarmRingingService.class);
-        snoozeIntent.setAction(ACTION_SNOOZE);
+        snoozeIntent.setAction(ACTION_SNOOZE);snoozeIntent.putExtra(CortanaAlarmStore.EXTRA_ALARM_ID,currentId);
         PendingIntent snoozePi = PendingIntent.getService(this, 3, snoozeIntent, flags);
 
         NotificationCompat.Builder builder = new NotificationCompat.Builder(this, CHANNEL_ID)
@@ -193,10 +204,11 @@ public class AlarmRingingService extends Service {
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setOngoing(true)
-            .setFullScreenIntent(openPi, true)
             .setContentIntent(openPi)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop", dismissPi)
             .addAction(android.R.drawable.ic_popup_reminder, "Snooze " + CortanaAlarmStore.settings(this,currentId).optInt("snoozeMinutes",5) + "m", snoozePi);
+        NotificationManager nm=getSystemService(NotificationManager.class);
+        if (Build.VERSION.SDK_INT < 34 || (nm!=null && nm.canUseFullScreenIntent())) builder.setFullScreenIntent(openPi,true);
         Intent spotify=spotifyIntent();
         if(spotify!=null) builder.addAction(android.R.drawable.ic_media_play,"Open Spotify",PendingIntent.getActivity(this,4,spotify,flags));
         return builder.build();

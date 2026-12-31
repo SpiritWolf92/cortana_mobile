@@ -1,6 +1,6 @@
 {
   "name": "cortana-mobile-companion",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "description": "UNSC Cortana Mobile Companion \u2014 Capacitor Android mirror client (Phase 2)",
   "private": true,
   "scripts": {

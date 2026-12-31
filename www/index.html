@@ -37,13 +37,13 @@
     </header>
     <div class="terminal-card">
       <div class="terminal-orb" aria-hidden="true"><div class="terminal-orbit orbit-a"></div><div class="terminal-orbit orbit-b"></div><div class="terminal-orbit orbit-c"></div><div class="terminal-core"></div></div>
-      <h1>CORTANA</h1><p class="terminal-serial">CTN 2198-5 // MOBILE LINK</p>
+      <h1>UNSC HUB</h1><p class="terminal-serial">MOBILE COMMAND TERMINAL</p>
       <div class="terminal-rule"></div>
       <div class="terminal-readout"><span>NODE:</span><b id="landing-node">ANDROID LINK</b><span>PROTOCOL:</span><b id="landing-protocol">v1</b><span>LOCAL CORE:</span><b id="landing-core">CHECKING</b></div>
       <small id="landing-link">PC LINK: NOT INITIALIZED</small>
     </div>
     <div class="terminal-actions"><button class="unsc-btn unsc-btn-primary btn-block" id="btn-initialize-link" type="button">INITIALIZE LINK <span>›</span></button><button class="unsc-btn btn-block" id="btn-offline-console" type="button">OFFLINE CONSOLE</button></div>
-    <footer class="landing-footer">UNSC // MOBILE TERMINAL // CTN 2198-5</footer>
+    <footer class="landing-footer">UNSC // MOBILE TERMINAL</footer>
   </section>
   <!-- PAIRING SCREEN (UNSC HUD Style) -->
   <section id="screen-pair" class="screen" aria-label="Pair with Windows Cortana">
@@ -57,8 +57,8 @@
           </svg>
           <div class="header-titles">
             <div class="header-org">UNITED NATIONS SPACE COMMAND</div>
-            <div class="header-wordmark">CORTANA</div>
-            <div class="header-sub">SMART AI // CTN 2198-5 &nbsp;•&nbsp; <span id="pair-serial">MOBILE LINK</span></div>
+            <div class="header-wordmark">UNSC HUB</div>
+            <div class="header-sub">UNSC HUB // <span id="pair-serial">MOBILE LINK</span></div>
             <div class="header-sub">ONI // SECTION III</div>
           </div>
         </div>
@@ -128,8 +128,8 @@
           </svg>
           <div class="header-titles">
             <div class="header-org">UNITED NATIONS SPACE COMMAND</div>
-            <div class="header-wordmark sm">CORTANA</div>
-            <div class="header-sub" id="chat-serial">SMART AI // CTN 2198-5 &nbsp;•&nbsp; MIRROR</div>
+            <div class="header-wordmark sm conversation-brand">CORTANA</div><div class="header-wordmark sm hub-brand">UNSC HUB</div>
+            <div class="header-sub conversation-brand" id="chat-serial">SMART AI // CTN 2198-5 &nbsp;•&nbsp; MIRROR</div>
           </div>
         </div>
         <div class="status-badge">
@@ -227,6 +227,7 @@
         <input id="toggle-wake-word" type="checkbox" />
       </label>
       <div class="meta-row"><span>WAKE WORD</span><span id="meta-wake-status">Off</span></div>
+      <div class="meta-row"><span>MIC INPUT</span><span id="meta-wake-input">—</span></div>
       <label class="toggle-row">
         <span>Mute microphone / wake word</span>
         <input id="toggle-mute" type="checkbox" />
@@ -248,6 +249,8 @@
         </div>
         <button id="btn-perm-dnd" class="unsc-btn unsc-btn-sm" type="button">Manage</button>
       </div>
+      <div class="perm-row"><div class="perm-label"><span>Full-screen alarms</span><span id="badge-perm-fullscreen" class="perm-badge denied">Denied</span></div><button id="btn-perm-fullscreen" class="unsc-btn unsc-btn-sm" type="button">Manage</button></div>
+      <div class="perm-row"><div class="perm-label"><span>Spotify alarm playback</span><span id="badge-spotify" class="perm-badge denied">Not connected</span></div><button id="btn-spotify-setup" class="unsc-btn unsc-btn-sm" type="button">Connect</button></div>
       <div class="sheet-actions">
         <button id="btn-open-settings" class="unsc-btn btn-block" type="button">Mobile Link / Pairing ›</button>
         <button id="btn-return-terminal" class="unsc-btn btn-block" type="button">Return to terminal</button>
@@ -259,7 +262,7 @@
   <!-- ALARMS // glass dashboard -->
   <div id="alarms-backdrop" class="sheet-backdrop alarm-screen hidden">
     <section class="unsc-frame sheet alarm-sheet" role="dialog" aria-modal="true" aria-label="Cortana Alarms">
-      <div class="sheet-head alarm-title"><button id="btn-close-alarms" class="unsc-btn unsc-btn-sm" type="button" aria-label="Back">‹</button><span class="section-tag">ALARMS <small>// CTN 2198-5</small></span><span class="alarm-glyph">◷</span></div>
+      <div class="sheet-head alarm-title"><button id="btn-close-alarms" class="unsc-btn unsc-btn-sm" type="button" aria-label="Back">‹</button><span class="section-tag">ALARMS <small>// UNSC HUB</small></span><span class="alarm-glyph">◷</span></div>
       <div id="alarms-perm-warn" class="error-banner hidden" role="status">Exact alarm permission is denied.<button id="btn-alarms-open-perm" class="unsc-btn unsc-btn-sm" type="button">Allow</button></div>
       <div class="section-tag alarm-subtitle">UPCOMING ALARMS <span></span></div>
       <div id="alarms-error" class="chats-empty hidden" role="status"></div>
@@ -278,7 +281,7 @@
           <div class="editor-card"><label for="input-alarm-label">Label</label><input id="input-alarm-label" class="unsc-input" type="text" maxlength="80" placeholder="Wake Up" /></div>
           <div class="editor-card"><div class="section-tag">Repeat on selected days of week</div><div id="alarm-days"></div><small>No days selected = next occurrence only.</small></div>
           <div class="editor-card"><button id="btn-alarm-tone" class="unsc-btn btn-block" type="button">♪ <span id="alarm-tone-title">System alarm</span> ›</button><label class="editor-row">Alarm volume <input id="alarm-volume" type="range" min="1" max="100" value="100"><span id="alarm-volume-label">100%</span></label><label class="editor-row">Snooze <select id="alarm-snooze"><option value="1">1 min</option><option value="5" selected>5 min</option><option value="10">10 min</option><option value="15">15 min</option><option value="30">30 min</option><option value="60">60 min</option></select></label><label class="editor-row">Vibrate <input id="alarm-vibrate" type="checkbox" checked></label><small id="alarm-sound-summary">System sound · Snooze 5 min · Vibrates</small></div>
-          <div class="editor-card"><label class="editor-row">Open Spotify on alarm (optional)<input id="alarm-spotify" type="checkbox"></label><input id="alarm-spotify-uri" class="unsc-input" type="text" maxlength="80" placeholder="spotify:playlist:… or spotify:track:…" disabled><small>System alarm always rings offline. Spotify launch is best effort; playback is not guaranteed.</small></div>
+          <div class="editor-card"><label class="editor-row">Play Spotify on alarm (optional)<input id="alarm-spotify" type="checkbox"></label><input id="alarm-spotify-uri" class="unsc-input" type="text" maxlength="512" placeholder="Spotify playlist or track share link" disabled><small>Connect Spotify in Settings first. The system alarm is the fallback until Spotify playback is verified.</small></div>
           <p id="editor-error" class="error-banner hidden" role="alert"></p>
         </div>
         <footer class="editor-actions"><button class="unsc-btn unsc-btn-primary" id="btn-save-alarm" type="submit">SAVE</button><button class="unsc-btn" id="btn-editor-cancel" type="button">CANCEL</button></footer>

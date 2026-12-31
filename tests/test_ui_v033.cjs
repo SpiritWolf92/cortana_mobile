@@ -42,7 +42,7 @@ const wait=()=>new Promise(r=>setTimeout(r,10));
  assert.equal(cmds,3);assert.equal(server,0);
  localMatch=false;$("chat-input").value="Tell me a joke";$("btn-send").click();await wait();
  assert.equal(server,0);assert.match($("chat-log").textContent,/PC brain not connected/);
- $("btn-mic").click();await wait();$("btn-mic").click();await wait();await wait();
+ $("btn-mic").click();await new Promise(r=>setTimeout(r,250));$("btn-mic").click();await wait();await wait();
  assert.match($("chat-log").textContent,/Local voice denied/);assert.equal(server,0);
  $("btn-open-alarms").click();
  assert.equal(w.document.querySelectorAll(".alarm-card.enabled").length,1);
