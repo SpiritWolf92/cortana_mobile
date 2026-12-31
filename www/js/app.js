@@ -952,6 +952,8 @@
     const tActions = document.getElementById("toggle-phone-actions");
     const tLoc = document.getElementById("toggle-location-opt-in");
     const tFastPath = document.getElementById("toggle-local-fast-path");
+    const tLocalChime = document.getElementById("toggle-local-chime");
+    const tLocalSpeech = document.getElementById("toggle-local-speech");
     const tWake = document.getElementById("toggle-wake-word");
     const tMute = document.getElementById("toggle-mute");
     const dStatus = document.getElementById("meta-device-status");
@@ -1000,6 +1002,8 @@
         if (tActions) tActions.checked = !!st.phoneActionsEnabled;
         if (tLoc) tLoc.checked = !!st.locationOptIn;
         if (tFastPath) tFastPath.checked = st.localFastPathEnabled !== false;
+        if (tLocalChime) tLocalChime.checked = st.localConfirmChimeEnabled !== false;
+        if (tLocalSpeech) tLocalSpeech.checked = st.localConfirmSpeechEnabled !== false;
         if (tWake) tWake.checked = !!st.wakeWordEnabled;
         if (tMute) tMute.checked = !!st.muted;
 
@@ -1239,6 +1243,14 @@
     });
     if (tFastPath) tFastPath.addEventListener("change", () => {
       if (wb && typeof wb.setLocalFastPathEnabled === "function") wb.setLocalFastPathEnabled(tFastPath.checked);
+      refreshDeviceUi();
+    });
+    if (tLocalChime) tLocalChime.addEventListener("change", () => {
+      if (wb && typeof wb.setLocalConfirmChimeEnabled === "function") wb.setLocalConfirmChimeEnabled(tLocalChime.checked);
+      refreshDeviceUi();
+    });
+    if (tLocalSpeech) tLocalSpeech.addEventListener("change", () => {
+      if (wb && typeof wb.setLocalConfirmSpeechEnabled === "function") wb.setLocalConfirmSpeechEnabled(tLocalSpeech.checked);
       refreshDeviceUi();
     });
     if (tWake) tWake.addEventListener("change", () => {

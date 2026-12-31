@@ -60,8 +60,14 @@ public class OfflineFeedback {
     }
 
     public void confirm(String message, boolean success) {
-        playCue(success);
-        if (ttsReady && hasOfflineVoice && tts != null && message != null && !message.trim().isEmpty()) {
+        confirm(message, success, true, true);
+    }
+
+    public void confirm(String message, boolean success, boolean playChime, boolean speakText) {
+        if (playChime) {
+            playCue(success);
+        }
+        if (speakText && ttsReady && hasOfflineVoice && tts != null && message != null && !message.trim().isEmpty()) {
             try {
                 tts.speak(message.trim(), TextToSpeech.QUEUE_FLUSH, null, "cortana_offline_fb");
             } catch (Exception ignored) {}

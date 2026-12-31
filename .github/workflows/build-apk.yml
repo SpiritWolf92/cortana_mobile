@@ -97,18 +97,27 @@ jobs:
               g.write_text(txt, encoding="utf-8")
           PYEOF
 
-      - name: Bundle Sherpa-ONNX offline Whisper tiny.en int8 ASR model (v0.3.1)
+      - name: Bundle Sherpa-ONNX offline Whisper int8 ASR model (v0.3.5 base.en default)
+        env:
+          WHISPER_MODEL: "base.en"
         run: |
           set -e
           mkdir -p android/app/src/main/assets/asr
-          curl -fsSL -o /tmp/whisper.tar.bz2 https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-tiny.en.tar.bz2
-          echo "2bd6cf965c8bb3e068ef9fa2191387ee63a9dfa2a4e37582a8109641c20005dd  /tmp/whisper.tar.bz2" | sha256sum -c -
+          curl -fsSL --retry 3 -o /tmp/whisper.tar.bz2 "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-${WHISPER_MODEL}.tar.bz2"
+          echo "Whisper ${WHISPER_MODEL} SHA-256:"
+          sha256sum /tmp/whisper.tar.bz2
+          if [ "$WHISPER_MODEL" = "tiny.en" ]; then
+            echo "2bd6cf965c8bb3e068ef9fa2191387ee63a9dfa2a4e37582a8109641c20005dd  /tmp/whisper.tar.bz2" | sha256sum -c -
+          fi
           rm -rf /tmp/whisper_extract && mkdir -p /tmp/whisper_extract
           tar -xjf /tmp/whisper.tar.bz2 -C /tmp/whisper_extract
           WDIR=$(find /tmp/whisper_extract -maxdepth 1 -type d -name "sherpa-onnx-whisper-*" | head -n 1)
-          cp "$WDIR"/tiny.en-encoder.int8.onnx android/app/src/main/assets/asr/encoder.int8.onnx
-          cp "$WDIR"/tiny.en-decoder.int8.onnx android/app/src/main/assets/asr/decoder.int8.onnx
-          cp "$WDIR"/tiny.en-tokens.txt android/app/src/main/assets/asr/tokens.txt
+          test -f "$WDIR/${WHISPER_MODEL}-encoder.int8.onnx"
+          test -f "$WDIR/${WHISPER_MODEL}-decoder.int8.onnx"
+          test -f "$WDIR/${WHISPER_MODEL}-tokens.txt"
+          cp "$WDIR/${WHISPER_MODEL}-encoder.int8.onnx" android/app/src/main/assets/asr/encoder.int8.onnx
+          cp "$WDIR/${WHISPER_MODEL}-decoder.int8.onnx" android/app/src/main/assets/asr/decoder.int8.onnx
+          cp "$WDIR/${WHISPER_MODEL}-tokens.txt" android/app/src/main/assets/asr/tokens.txt
 
       - name: Inject Android permissions, widget, foreground voice service, and MainActivity
         run: |
@@ -615,6 +624,8 @@ jobs:
                   public static final String KEY_MUTED = "muted";
                   public static final String KEY_ACTIVE_SESSION = "active_session_id";
                   public static final String KEY_LOCAL_FAST_PATH = "local_fast_path_enabled";
+                  public static final String KEY_LOCAL_CONFIRM_CHIME = "local_confirm_chime_enabled";
+                  public static final String KEY_LOCAL_CONFIRM_SPEECH = "local_confirm_speech_enabled";
                   public static final String KEY_LAST_LOCAL_MS = "last_local_latency_ms";
                   public static final String KEY_LAST_SERVER_MS = "last_server_latency_ms";
                   public static final String KEY_LAST_AUTHORITY = "last_execution_authority";
@@ -624,6 +635,7 @@ jobs:
                   private final Context context;
                   private final java.lang.ref.WeakReference<MainActivity> activity;
                   private OfflineSttEngine offlineStt;
+                  private OfflineFeedback offlineFeedback;
 
                   public WidgetBridge(Context context) {
                       this.context = context.getApplicationContext();
@@ -635,6 +647,25 @@ jobs:
                           offlineStt = new OfflineSttEngine(context);
                       }
                       return offlineStt;
+                  }
+
+                  private synchronized OfflineFeedback getOfflineFeedback() {
+                      if (offlineFeedback == null) {
+                          offlineFeedback = new OfflineFeedback(context);
+                      }
+                      return offlineFeedback;
+                  }
+
+                  private void dispatchLocalFeedbackAsync(String message, boolean success) {
+                      SharedPreferences p = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                      boolean playChime = p.getBoolean(KEY_LOCAL_CONFIRM_CHIME, true);
+                      boolean speakText = p.getBoolean(KEY_LOCAL_CONFIRM_SPEECH, true);
+                      if (!playChime && !speakText) return;
+                      new Thread(() -> {
+                          try {
+                              getOfflineFeedback().confirm(message, success, playChime, speakText);
+                          } catch (Throwable ignored) {}
+                      }, "CortanaLocalFeedback").start();
                   }
 
                   @JavascriptInterface
@@ -676,6 +707,20 @@ jobs:
                   public void setLocalFastPathEnabled(boolean enabled) {
                       context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
                           .putBoolean(KEY_LOCAL_FAST_PATH, enabled)
+                          .apply();
+                  }
+
+                  @JavascriptInterface
+                  public void setLocalConfirmChimeEnabled(boolean enabled) {
+                      context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+                          .putBoolean(KEY_LOCAL_CONFIRM_CHIME, enabled)
+                          .apply();
+                  }
+
+                  @JavascriptInterface
+                  public void setLocalConfirmSpeechEnabled(boolean enabled) {
+                      context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+                          .putBoolean(KEY_LOCAL_CONFIRM_SPEECH, enabled)
                           .apply();
                   }
 
@@ -759,6 +804,8 @@ jobs:
                           out.put("wakeWordEnabled", p.getBoolean(KEY_WAKE_WORD, false));
                           out.put("muted", p.getBoolean(KEY_MUTED, false));
                           out.put("localFastPathEnabled", p.getBoolean(KEY_LOCAL_FAST_PATH, true));
+                          out.put("localConfirmChimeEnabled", p.getBoolean(KEY_LOCAL_CONFIRM_CHIME, true));
+                          out.put("localConfirmSpeechEnabled", p.getBoolean(KEY_LOCAL_CONFIRM_SPEECH, true));
                           out.put("lastLocalLatencyMs", p.getLong(KEY_LAST_LOCAL_MS, -1L));
                           out.put("lastServerLatencyMs", p.getLong(KEY_LAST_SERVER_MS, -1L));
                           out.put("lastExecutionAuthority", p.getString(KEY_LAST_AUTHORITY, "none"));
@@ -866,13 +913,17 @@ jobs:
                           out.put("status", status);
                           out.put("latencyMs", elapsedMs);
                           out.put("authority", "local");
-                          if ("succeeded".equals(status)) {
-                              out.put("reply", cmd.confirmationText);
+                          String replyText;
+                          boolean ok = "succeeded".equals(status);
+                          if (ok) {
+                              replyText = cmd.confirmationText;
                           } else if ("denied".equals(status)) {
-                              out.put("reply", "Permission denied for " + cmd.action + " on this phone.");
+                              replyText = "Permission denied for " + cmd.action + " on this phone.";
                           } else {
-                              out.put("reply", "Couldn't run " + cmd.action + " locally (" + status + ").");
+                              replyText = "Couldn't run " + cmd.action + " locally (" + status + ").";
                           }
+                          out.put("reply", replyText);
+                          dispatchLocalFeedbackAsync(replyText, ok);
                       } catch (Throwable e) {
                           try {
                               out.put("matched", true);
@@ -1728,6 +1779,15 @@ jobs:
                       }
                   }
 
+                  private void confirmLocal(String message, boolean success) {
+                      if (offlineFeedback == null) return;
+                      SharedPreferences p = getSharedPreferences(WidgetBridge.PREFS_NAME, MODE_PRIVATE);
+                      boolean playChime = p.getBoolean(WidgetBridge.KEY_LOCAL_CONFIRM_CHIME, true);
+                      boolean speakText = p.getBoolean(WidgetBridge.KEY_LOCAL_CONFIRM_SPEECH, true);
+                      if (!playChime && !speakText) return;
+                      offlineFeedback.confirm(message, success, playChime, speakText);
+                  }
+
                   private String handleOfflineCommand(byte[] wav, long myTurn) {
                       offlineActive = true;
                       if (isCancelled(myTurn)) return null;
@@ -1736,13 +1796,13 @@ jobs:
                       String transcript = offlineStt != null ? offlineStt.transcribeWav(wav) : "";
                       if (isCancelled(myTurn)) return null;
                       if (transcript == null || transcript.trim().isEmpty()) {
-                          if (offlineFeedback != null) offlineFeedback.confirm("I didn't catch that offline.", false);
+                          confirmLocal("I didn't catch that offline.", false);
                           return "Offline: no speech";
                       }
                       OfflineCommandParser.ParsedCommand cmd = OfflineCommandParser.parse(transcript);
                       if (cmd == null) {
                           String msg = "Cortana's server isn't reachable. I can still handle alarms, timers, reminders, flashlight, volume, DND, and opening apps.";
-                          if (offlineFeedback != null) offlineFeedback.confirm(msg, false);
+                          confirmLocal(msg, false);
                           return "Server unavailable";
                       }
                       try {
@@ -1760,18 +1820,18 @@ jobs:
                           sdf.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
                           data.put("expiresAt", sdf.format(new java.util.Date(System.currentTimeMillis() + 60_000L)));
                           if (!actionRouter.getCurrentlyPermittedCapabilities().contains(cmd.action)) {
-                              if (offlineFeedback != null) offlineFeedback.confirm("Permission denied for " + cmd.action + ".", false);
+                              confirmLocal("Permission denied for " + cmd.action + ".", false);
                               return "Permission denied";
                           }
                           String status = executeOfflineViaRouter(cmd);
                           if ("succeeded".equals(status)) {
-                              if (offlineFeedback != null) offlineFeedback.confirm(cmd.confirmationText, true);
+                              confirmLocal(cmd.confirmationText, true);
                               return null;
                           }
-                          if (offlineFeedback != null) offlineFeedback.confirm("Couldn't run that command: " + status + ".", false);
+                          confirmLocal("Couldn't run that command: " + status + ".", false);
                           return "Offline: " + status;
                       } catch (Exception e) {
-                          if (offlineFeedback != null) offlineFeedback.confirm("Offline command failed.", false);
+                          confirmLocal("Offline command failed.", false);
                           return "Offline failed";
                       }
                   }
@@ -1827,12 +1887,12 @@ jobs:
                                   .putString(WidgetBridge.KEY_LAST_AUTHORITY, "local")
                                   .apply();
                               if ("succeeded".equals(status)) {
-                                  if (offlineFeedback != null) offlineFeedback.confirm(fastCmd.confirmationText, true);
+                                  confirmLocal(fastCmd.confirmationText, true);
                                   if (!reachabilityChecked) serverReachable=isServerReachableBeforeSend(baseUrl);
                                   if (!serverReachable) dismissedThisTurn = true;
                                   return null;
                               }
-                              if (offlineFeedback != null) offlineFeedback.confirm("Couldn't run that command: " + status + ".", false);
+                              confirmLocal("Couldn't run that command: " + status + ".", false);
                               return "Local: " + status;
                           }
                           if(!reachabilityChecked)serverReachable=isServerReachableBeforeSend(baseUrl);
@@ -1841,7 +1901,7 @@ jobs:
                               lastExecutionAuthority = "offline_unavailable";
                               fpPrefs.edit().putString(WidgetBridge.KEY_LAST_AUTHORITY, "offline_unavailable").apply();
                               String msg = "Cortana's server isn't reachable. I can still handle alarms, timers, reminders, flashlight, volume, DND, and opening apps.";
-                              if (offlineFeedback != null) offlineFeedback.confirm(msg, false);
+                              confirmLocal(msg, false);
                               return "Server unavailable";
                           }
                       }

@@ -23,7 +23,7 @@ public class OfflineCommandParser {
         "^set\\s+(?:a\\s+)?timer\\s+(?:for\\s+)?(\\d+)\\s*(second|seconds|sec|secs|minute|minutes|min|mins|hour|hours|hr|hrs)$"
     );
     private static final Pattern ALARM_RE = Pattern.compile(
-        "^set\\s+(?:an\\s+)?alarm\\s+(?:for\\s+)?(\\d{1,2})(?::(\\d{2}))?\\s*(am|pm|a\\.m\\.|p\\.m\\.)?$"
+        "^(?:set\\s+(?:an?\\s+)?alarm|alarm)\\s+(?:for|at)?\\s*(?:(\\d{3,4})|(\\d{1,2})(?:\\s*[:.\\s]\\s*(\\d{2}))?(?:\\s*(?:o['’]?clock))?)\\s*(am|pm|a\\.m\\.|p\\.m\\.)?$"
     );
     private static final Pattern REMINDER_RE = Pattern.compile(
         "^remind\\s+me\\s+in\\s+(\\d+)\\s*(second|seconds|sec|secs|minute|minutes|min|mins|hour|hours|hr|hrs|day|days)\\s+to\\s+(.+)$"
@@ -81,9 +81,22 @@ public class OfflineCommandParser {
 
             Matcher am = ALARM_RE.matcher(s);
             if (am.matches()) {
-                int hour = Integer.parseInt(am.group(1));
-                int minute = am.group(2) != null ? Integer.parseInt(am.group(2)) : 0;
-                String mer = am.group(3);
+                int hour;
+                int minute;
+                String compact = am.group(1);
+                String mer = am.group(4);
+                if (compact != null) {
+                    if (compact.length() == 3) {
+                        hour = Integer.parseInt(compact.substring(0, 1));
+                        minute = Integer.parseInt(compact.substring(1, 3));
+                    } else {
+                        hour = Integer.parseInt(compact.substring(0, 2));
+                        minute = Integer.parseInt(compact.substring(2, 4));
+                    }
+                } else {
+                    hour = Integer.parseInt(am.group(2));
+                    minute = am.group(3) != null ? Integer.parseInt(am.group(3)) : 0;
+                }
                 if (minute < 0 || minute > 59) return null;
                 if (mer != null && !mer.isEmpty()) {
                     boolean isPm = mer.startsWith("p");
