@@ -424,14 +424,18 @@ jobs:
                   private void runVoiceTurn(String baseUrl, String token, boolean speak) {
                       try {
                           byte[] wav = captureWav();
-                          if (wav == null || wav.length <= 44) {
-                              CortanaVoiceWidget.updateAll(this, "No audio captured", "MIC");
+                          if (wav == null) {
+                              CortanaVoiceWidget.updateAll(this, "Mic init failed", "RETRY");
+                              return;
+                          }
+                          if (wav.length == 0) {
+                              CortanaVoiceWidget.updateAll(this, "Mic heard silence", "MIC");
                               return;
                           }
                           CortanaVoiceWidget.updateAll(this, "Thinking...", "...");
                           updateNotification("Waiting for Cortana...");
-                          sendAndPlay(baseUrl, token, wav, speak);
-                          CortanaVoiceWidget.updateAll(this, "Tap to talk", "MIC");
+                          String endStatus = sendAndPlay(baseUrl, token, wav, speak);
+                          CortanaVoiceWidget.updateAll(this, endStatus != null ? endStatus : "Tap to talk", "MIC");
                       } catch (Exception e) {
                           CortanaVoiceWidget.updateAll(this, "Voice failed", "RETRY");
                       } finally {
@@ -450,7 +454,7 @@ jobs:
                       );
                       int bufSize = Math.max(minBuf, SAMPLE_RATE);
                       AudioRecord recorder = new AudioRecord(
-                          MediaRecorder.AudioSource.MIC,
+                          MediaRecorder.AudioSource.VOICE_RECOGNITION,
                           SAMPLE_RATE,
                           AudioFormat.CHANNEL_IN_MONO,
                           AudioFormat.ENCODING_PCM_16BIT,
@@ -476,10 +480,20 @@ jobs:
                           try { recorder.stop(); } catch (Exception ignored) {}
                           recorder.release();
                       }
-                      return wrapWav(pcm.toByteArray(), SAMPLE_RATE, 1, 16);
+                      byte[] rawPcm = pcm.toByteArray();
+                      int maxAmp = 0;
+                      for (int i = 0; i + 1 < rawPcm.length; i += 2) {
+                          short s = (short) ((rawPcm[i] & 0xFF) | (rawPcm[i + 1] << 8));
+                          int a = Math.abs((int) s);
+                          if (a > maxAmp) maxAmp = a;
+                      }
+                      if (maxAmp < 80) {
+                          return new byte[0];
+                      }
+                      return wrapWav(rawPcm, SAMPLE_RATE, 1, 16);
                   }
 
-                  private void sendAndPlay(String baseUrl, String token, byte[] wav, boolean speak) throws Exception {
+                  private String sendAndPlay(String baseUrl, String token, byte[] wav, boolean speak) throws Exception {
                       String cleanBase = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
                       URL url = new URL(cleanBase + "/api/voice/in?speak=" + (speak ? "true" : "false"));
                       HttpURLConnection conn = (HttpURLConnection) url.openConnection();
@@ -501,6 +515,8 @@ jobs:
                       }
 
                       boolean playedChunk = false;
+                      boolean sawTurn = false;
+                      String lastError = null;
                       try (InputStream in = conn.getInputStream();
                            BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
                           String line;
@@ -509,10 +525,16 @@ jobs:
                               if (trimmed.isEmpty()) continue;
                               JSONObject obj = new JSONObject(trimmed);
                               String type = obj.optString("type", "");
-                              if ("audio".equals(type)) {
+                              if ("transcript".equals(type) || "assistant.complete".equals(type)) {
+                                  sawTurn = true;
+                              } else if ("error".equals(type) || "voice.error".equals(type)) {
+                                  String msg = obj.optString("text", "").trim();
+                                  lastError = msg.isEmpty() ? type : (msg.length() > 26 ? msg.substring(0, 26) : msg);
+                              } else if ("audio".equals(type)) {
                                   JSONObject data = obj.optJSONObject("data");
                                   String b64 = data != null ? data.optString("wav", "") : "";
                                   if (!b64.isEmpty()) {
+                                      sawTurn = true;
                                       playedChunk = true;
                                       CortanaVoiceWidget.updateAll(this, "Speaking...", "STOP");
                                       updateNotification("Cortana is speaking...");
@@ -521,6 +543,7 @@ jobs:
                               } else if ("done".equals(type) && !playedChunk) {
                                   String b64 = obj.optString("audioBase64", "");
                                   if (!b64.isEmpty()) {
+                                      sawTurn = true;
                                       CortanaVoiceWidget.updateAll(this, "Speaking...", "STOP");
                                       updateNotification("Cortana is speaking...");
                                       playWavBlocking(Base64.decode(b64, Base64.DEFAULT));
@@ -530,6 +553,9 @@ jobs:
                       } finally {
                           conn.disconnect();
                       }
+                      if (lastError != null) return lastError;
+                      if (!sawTurn) return "No speech heard";
+                      return null;
                   }
 
                   private void playWavBlocking(byte[] wav) {
