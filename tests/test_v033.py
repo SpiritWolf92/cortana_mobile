@@ -27,7 +27,7 @@ class TestV033(unittest.TestCase):
  def test_layout(self):
   nav=H.split('<nav class="hud-tabs"')[1].split('</nav>')[0]
   self.assertEqual(nav.count('<button'),5)
-  for tab in ('Chat ▾','Alarms','Voice: ON','Update','Settings'):self.assertIn(tab,nav)
+  for tab in ('Chat ▾','Schedule','Voice: ON','Update','Settings'):self.assertIn(tab,nav)
   self.assertNotIn('Refresh',nav)
   self.assertIn('telemetry-refresh',H)
   self.assertIn('screen-landing',H)

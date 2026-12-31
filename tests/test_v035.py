@@ -35,7 +35,7 @@ class TestMobileV035(unittest.TestCase):
             "public void confirm(String message, boolean success, boolean playChime, boolean speakText)",
             self.fb,
         )
-        self.assertIn('const APP_VERSION = "0.3.5";', self.upd)
+        self.assertRegex(self.upd, r'const APP_VERSION = "0\.3\.(?:[5-9]|\d{2,})";')
 
     def test_flexible_alarm_time_variants(self):
         alarm_re = re.compile(

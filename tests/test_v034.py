@@ -30,7 +30,7 @@ class V034(unittest.TestCase):
    f=pathlib.Path(d)/'Check.java';f.write_text(imports+'\n'+check+'\n'+stub+'\n'+parser+'\n'+link)
    subprocess.run(['java',str(f)],check=True)
  def test_routing(self):
-  self.assertIn('if (!serverReachable) dismissedThisTurn = true',W)
+  self.assertIn('localCommandCompletedThisTurn = true;',W)
   self.assertIn('useTranscript ? "/api/chat" : "/api/voice/in',W)
   self.assertIn('if (useTranscript) out.write(new JSONObject()',W)
   self.assertIn('else out.write(wav)',W)

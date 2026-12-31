@@ -17,8 +17,8 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
- * Local exact-time reminder scheduler and notification receiver.
- * Persists reminders across app restarts and device reboots.
+ * Local exact-time reminder and labeled timer scheduler and notification receiver.
+ * Persists reminders/timers across app restarts and device reboots.
  */
 public class ReminderReceiver extends BroadcastReceiver {
     public static final String ACTION_FIRE = "com.cortana.mobile.ACTION_REMINDER_FIRE";
@@ -33,7 +33,7 @@ public class ReminderReceiver extends BroadcastReceiver {
         if (intent == null || !ACTION_FIRE.equals(intent.getAction())) return;
         String id = intent.getStringExtra(EXTRA_ID);
         String text = intent.getStringExtra(EXTRA_TEXT);
-        if (text == null || text.trim().isEmpty()) text = "Reminder from Cortana";
+        if (text == null || text.trim().isEmpty()) text = "Timer / Reminder from Cortana";
 
         ensureChannel(context);
         NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
@@ -46,7 +46,7 @@ public class ReminderReceiver extends BroadcastReceiver {
 
             NotificationCompat.Builder b = new NotificationCompat.Builder(context, CHANNEL_ID)
                 .setSmallIcon(android.R.drawable.ic_popup_reminder)
-                .setContentTitle("Cortana Reminder")
+                .setContentTitle("Cortana Schedule")
                 .setContentText(text)
                 .setStyle(new NotificationCompat.BigTextStyle().bigText(text))
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
@@ -60,6 +60,21 @@ public class ReminderReceiver extends BroadcastReceiver {
     public static String schedule(Context context, int seconds, String text) {
         if (seconds < 60 || seconds > 604800) return "failed";
         if (text == null || text.trim().isEmpty() || text.trim().length() > 160) return "failed";
+        return scheduleInternal(context, null, seconds, text.trim(), "reminder");
+    }
+
+    public static String scheduleLabeledTimer(Context context, int seconds, String label) {
+        return scheduleLabeledTimer(context, null, seconds, label);
+    }
+
+    public static String scheduleLabeledTimer(Context context, String existingId, int seconds, String label) {
+        if (seconds < 1 || seconds > 86400) return "failed";
+        String cleanLabel = (label == null || label.trim().isEmpty()) ? "Timer" : label.trim();
+        if (cleanLabel.length() > 80) cleanLabel = cleanLabel.substring(0, 80);
+        return scheduleInternal(context, existingId, seconds, cleanLabel, "timer");
+    }
+
+    private static synchronized String scheduleInternal(Context context, String existingId, int seconds, String cleanText, String kind) {
         if (Build.VERSION.SDK_INT >= 33
                 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
                 != PackageManager.PERMISSION_GRANTED) {
@@ -68,11 +83,16 @@ public class ReminderReceiver extends BroadcastReceiver {
         AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
         if (am == null) return "failed";
 
-        String id = UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+        String id = (existingId != null && !existingId.trim().isEmpty())
+            ? existingId.trim()
+            : UUID.randomUUID().toString().replace("-", "").substring(0, 12);
         long triggerAtMs = System.currentTimeMillis() + (seconds * 1000L);
-        String cleanText = text.trim();
 
         try {
+            // Cancel any previous PendingIntent for this ID to prevent duplicates on edit
+            if (existingId != null && !existingId.trim().isEmpty()) {
+                cancelPending(context, id);
+            }
             PendingIntent pi = buildPendingIntent(context, id, cleanText, PendingIntent.FLAG_UPDATE_CURRENT);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !am.canScheduleExactAlarms()) {
                 am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi);
@@ -83,12 +103,22 @@ public class ReminderReceiver extends BroadcastReceiver {
             }
 
             JSONArray arr = loadAll(context);
+            JSONArray out = new JSONArray();
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject prev = arr.optJSONObject(i);
+                if (prev != null && !id.equals(prev.optString("id", ""))) {
+                    out.put(prev);
+                }
+            }
             JSONObject obj = new JSONObject();
             obj.put("id", id);
             obj.put("text", cleanText);
+            obj.put("label", cleanText);
+            obj.put("kind", kind);
+            obj.put("durationSec", seconds);
             obj.put("triggerAtMs", triggerAtMs);
-            arr.put(obj);
-            saveAll(context, arr);
+            out.put(obj);
+            saveAll(context, out);
 
             PendingIntent check = buildPendingIntent(context, id, cleanText, PendingIntent.FLAG_NO_CREATE);
             return check != null ? "succeeded" : "failed";
@@ -97,6 +127,45 @@ public class ReminderReceiver extends BroadcastReceiver {
         } catch (Exception e) {
             return "failed";
         }
+    }
+
+    public static synchronized boolean cancel(Context context, String id) {
+        if (id == null || id.trim().isEmpty()) return false;
+        cancelPending(context, id.trim());
+        removeReminder(context, id.trim());
+        return true;
+    }
+
+    private static void cancelPending(Context context, String id) {
+        AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+        if (am == null) return;
+        PendingIntent pi = buildPendingIntent(context, id, "", PendingIntent.FLAG_NO_CREATE);
+        if (pi != null) {
+            am.cancel(pi);
+            pi.cancel();
+        }
+    }
+
+    public static synchronized JSONArray loadActiveArray(Context context) {
+        long now = System.currentTimeMillis();
+        JSONArray arr = loadAll(context);
+        JSONArray kept = new JSONArray();
+        boolean changed = false;
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject o = arr.optJSONObject(i);
+            if (o == null) continue;
+            if (o.optLong("triggerAtMs", 0L) <= now) {
+                changed = true;
+                continue;
+            }
+            kept.put(o);
+        }
+        if (changed) saveAll(context, kept);
+        return kept;
+    }
+
+    public static synchronized String listRemindersJson(Context context) {
+        return loadActiveArray(context).toString();
     }
 
     public static void restoreAll(Context context) {
@@ -111,7 +180,7 @@ public class ReminderReceiver extends BroadcastReceiver {
             long t = o.optLong("triggerAtMs", 0L);
             if (t <= now + 1000L) continue;
             String id = o.optString("id", "");
-            String text = o.optString("text", "Reminder");
+            String text = o.optString("text", o.optString("label", "Reminder"));
             try {
                 PendingIntent pi = buildPendingIntent(context, id, text, PendingIntent.FLAG_UPDATE_CURRENT);
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !am.canScheduleExactAlarms()) {
@@ -151,7 +220,7 @@ public class ReminderReceiver extends BroadcastReceiver {
 
     private static void ensureChannel(Context context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            NotificationChannel ch = new NotificationChannel(CHANNEL_ID, "Cortana Reminders", NotificationManager.IMPORTANCE_HIGH);
+            NotificationChannel ch = new NotificationChannel(CHANNEL_ID, "Cortana Reminders & Timers", NotificationManager.IMPORTANCE_HIGH);
             NotificationManager nm = context.getSystemService(NotificationManager.class);
             if (nm != null) nm.createNotificationChannel(ch);
         }

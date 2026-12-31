@@ -28,7 +28,8 @@ public final class AlarmActivity extends Activity {
         String id=CortanaAlarmStore.getRingingAlarmId(AlarmActivity.this);
         if(id.isEmpty()||!visibleId.equals(id)){finish();return;}
         Date now=new Date();
-        time.setText(new SimpleDateFormat("hh:mm a",Locale.US).format(now));
+        String timeFmt = CortanaAlarmStore.is24HourDisplay(AlarmActivity.this) ? "HH:mm" : "hh:mm a";
+        time.setText(new SimpleDateFormat(timeFmt,Locale.US).format(now));
         date.setText(new SimpleDateFormat("EEEE, MMMM d",Locale.US).format(now).toUpperCase(Locale.US));
         handler.postDelayed(this,1000);
     }};

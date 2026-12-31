@@ -140,7 +140,7 @@
 
       <nav class="hud-tabs" aria-label="Quick controls">
         <button id="btn-chats" class="hud-tab active" type="button">Chat ▾</button>
-        <button id="btn-open-alarms" class="hud-tab" type="button">Alarms</button>
+        <button id="btn-open-alarms" class="hud-tab" type="button">Schedule</button>
         <button id="btn-voice-toggle" class="hud-tab toggle-on" type="button" aria-pressed="true">Voice: ON</button>
         <button id="btn-open-update" class="hud-tab" type="button">Update</button>
         <button id="btn-open-prefs" class="hud-tab" type="button">Settings</button>
@@ -198,7 +198,7 @@
   <div id="update-backdrop" class="sheet-backdrop hidden">
     <div class="unsc-frame sheet" role="dialog" aria-modal="true" aria-label="Cortana software updates">
       <div class="sheet-head"><span class="section-tag">UPDATE // STABLE CHANNEL</span><button id="btn-close-update" class="unsc-btn unsc-btn-sm" type="button">Close</button></div>
-      <div class="meta-row"><span>APP VERSION</span><span id="meta-app-version">v0.3.3</span></div>
+      <div class="meta-row"><span>APP VERSION</span><span id="meta-app-version">v0.3.6</span></div>
       <div class="meta-row"><span>UPDATE STATUS</span><span id="meta-update-status">Ready to check</span></div>
       <button id="btn-check-updates" class="unsc-btn unsc-btn-primary btn-block" type="button">Check for updates</button>
     </div>
@@ -231,6 +231,10 @@
         <input id="toggle-local-speech" type="checkbox" checked />
       </label>
       <label class="toggle-row">
+        <span>24-hour time format</span>
+        <input id="toggle-time-24h" type="checkbox" checked />
+      </label>
+      <label class="toggle-row">
         <span>Wake word: "Hey Cortana"</span>
         <input id="toggle-wake-word" type="checkbox" />
       </label>
@@ -242,6 +246,7 @@
       </label>
       <div class="meta-row"><span>DEVICE LINK</span><span id="meta-device-status">Off</span></div>
       <div class="meta-row"><span>LATENCY (LOCAL / SRV)</span><span id="meta-latency-status">—</span></div>
+      <div class="meta-row"><span>LAST EXIT</span><span id="meta-exit-reason">—</span></div>
       <div class="section-tag" style="margin-top:12px;">ANDROID PERMISSIONS</div>
       <div class="perm-row">
         <div class="perm-label">
@@ -258,6 +263,7 @@
         <button id="btn-perm-dnd" class="unsc-btn unsc-btn-sm" type="button">Manage</button>
       </div>
       <div class="perm-row"><div class="perm-label"><span>Full-screen alarms</span><span id="badge-perm-fullscreen" class="perm-badge denied">Denied</span></div><button id="btn-perm-fullscreen" class="unsc-btn unsc-btn-sm" type="button">Manage</button></div>
+      <div class="perm-row"><div class="perm-label"><span>Battery optimization</span><span id="badge-perm-battery" class="perm-badge denied">Restricted</span></div><button id="btn-perm-battery" class="unsc-btn unsc-btn-sm" type="button">Manage</button></div>
       <div class="perm-row"><div class="perm-label"><span>Spotify alarm playback</span><span id="badge-spotify" class="perm-badge denied">Not connected</span></div><button id="btn-spotify-setup" class="unsc-btn unsc-btn-sm" type="button">Connect</button></div>
       <div class="sheet-actions">
         <button id="btn-open-settings" class="unsc-btn btn-block" type="button">Mobile Link / Pairing ›</button>
@@ -270,12 +276,19 @@
   <!-- ALARMS // glass dashboard -->
   <div id="alarms-backdrop" class="sheet-backdrop alarm-screen hidden">
     <section class="unsc-frame sheet alarm-sheet" role="dialog" aria-modal="true" aria-label="Cortana Alarms">
-      <div class="sheet-head alarm-title"><button id="btn-close-alarms" class="unsc-btn unsc-btn-sm" type="button" aria-label="Back">‹</button><span class="section-tag">ALARMS <small>// UNSC HUB</small></span><span class="alarm-glyph">◷</span></div>
+      <div class="sheet-head alarm-title"><button id="btn-close-alarms" class="unsc-btn unsc-btn-sm" type="button" aria-label="Back">‹</button><span class="section-tag">SCHEDULE <small>// UNSC HUB</small></span><span class="alarm-glyph">◷</span></div>
       <div id="alarms-perm-warn" class="error-banner hidden" role="status">Exact alarm permission is denied.<button id="btn-alarms-open-perm" class="unsc-btn unsc-btn-sm" type="button">Allow</button></div>
-      <div class="section-tag alarm-subtitle">UPCOMING ALARMS <span></span></div>
+      <div class="section-tag alarm-subtitle">UPCOMING SCHEDULE <span></span></div>
       <div id="alarms-error" class="chats-empty hidden" role="status"></div>
       <div id="alarms-list" class="alarm-list"></div>
-      <button id="btn-add-alarm" class="alarm-fab" type="button" aria-label="Add alarm">+</button>
+      <div id="schedule-fab-wrap" class="schedule-fab-wrap">
+        <div id="schedule-fab-menu" class="schedule-fab-menu hidden" role="menu" aria-label="Create schedule item">
+          <button id="btn-fab-repeat" class="schedule-fab-item" type="button" role="menuitem">↻ Repeating Alarm</button>
+          <button id="btn-fab-single" class="schedule-fab-item" type="button" role="menuitem">◷ Single Alarm</button>
+          <button id="btn-fab-timer" class="schedule-fab-item" type="button" role="menuitem">⏱ Timer</button>
+        </div>
+        <button id="btn-add-alarm" class="alarm-fab" type="button" aria-label="Add schedule item" aria-expanded="false">+</button>
+      </div>
     </section>
   </div>
 
@@ -293,6 +306,27 @@
           <p id="editor-error" class="error-banner hidden" role="alert"></p>
         </div>
         <footer class="editor-actions"><button class="unsc-btn unsc-btn-primary" id="btn-save-alarm" type="submit">SAVE</button><button class="unsc-btn" id="btn-editor-cancel" type="button">CANCEL</button></footer>
+      </form>
+    </section>
+  </div>
+
+  <div id="timer-editor" class="sheet-backdrop alarm-screen hidden">
+    <section class="unsc-frame sheet alarm-sheet editor-sheet" role="dialog" aria-modal="true" aria-label="Edit timer">
+      <div class="sheet-head alarm-title"><button id="btn-timer-back" class="unsc-btn unsc-btn-sm" type="button" aria-label="Back">‹</button><span class="section-tag" id="timer-editor-title">ADD TIMER</span><button id="btn-delete-timer" class="unsc-btn unsc-btn-sm hidden" type="button">Delete</button></div>
+      <form id="timer-add-form" class="alarm-editor-form" autocomplete="off">
+        <div class="editor-scroll">
+          <div class="editor-card">
+            <div class="section-tag">Duration</div>
+            <div class="timer-duration-grid">
+              <label>Hours<input id="input-timer-hours" class="unsc-input" type="number" min="0" max="23" value="0" /></label>
+              <label>Minutes<input id="input-timer-minutes" class="unsc-input" type="number" min="0" max="59" value="5" /></label>
+              <label>Seconds<input id="input-timer-seconds" class="unsc-input" type="number" min="0" max="59" value="0" /></label>
+            </div>
+          </div>
+          <div class="editor-card"><label for="input-timer-label">Label</label><input id="input-timer-label" class="unsc-input" type="text" maxlength="80" placeholder="Check dinner" /></div>
+          <p id="timer-editor-error" class="error-banner hidden" role="alert"></p>
+        </div>
+        <footer class="editor-actions"><button class="unsc-btn unsc-btn-primary" id="btn-save-timer" type="submit">START</button><button class="unsc-btn" id="btn-timer-cancel" type="button">CANCEL</button></footer>
       </form>
     </section>
   </div>

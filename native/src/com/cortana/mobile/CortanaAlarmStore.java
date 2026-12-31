@@ -16,6 +16,7 @@ import org.json.JSONObject;
 /** One native scheduler; persisted alarms retain their ids, recurrence and settings. */
 public class CortanaAlarmStore {
     public static final String PREFS="cortana_native_alarms";
+    public static final String KEY_TIME_FORMAT_24H="time_format_24h";
     private static final String KEY_ALARMS="alarms_json";
     private static final String KEY_RINGING_ID="ringing_alarm_id";
     private static final String KEY_RINGING_LABEL="ringing_alarm_label";
@@ -24,6 +25,15 @@ public class CortanaAlarmStore {
     public static final String EXTRA_TRIGGER="cortana_alarm_trigger";
 
     private static SharedPreferences prefs(Context c) { return c.getSharedPreferences(PREFS,Context.MODE_PRIVATE); }
+    public static boolean is24HourDisplay(Context c) {
+        return c.getSharedPreferences(WidgetBridge.PREFS_NAME, Context.MODE_PRIVATE).getBoolean(KEY_TIME_FORMAT_24H, true);
+    }
+    public static void set24HourDisplay(Context c, boolean is24h) {
+        c.getSharedPreferences(WidgetBridge.PREFS_NAME, Context.MODE_PRIVATE).edit().putBoolean(KEY_TIME_FORMAT_24H, is24h).apply();
+    }
+    public static String formatDisplayTime(Context c, int hour, int minute) {
+        return OfflineCommandParser.formatClock(hour, minute, is24HourDisplay(c));
+    }
     private static AlarmManager manager(Context c) { return (AlarmManager)c.getSystemService(Context.ALARM_SERVICE); }
     public static boolean canScheduleExact(Context c) {
         AlarmManager m=manager(c);
@@ -42,6 +52,20 @@ public class CortanaAlarmStore {
         for(int i=0;i<7;i++)times[i]=a==null?-1:a.optInt(i,-1);
         return AlarmSchedule.next(after,TimeZone.getDefault(),o.optInt("hour",-1),o.optInt("minute",-1),
             o.optInt("repeatMask",0),times,o.optLong("skipAtMs",0));
+    }
+    private static long nextWithDayOffset(int hour, int minute, int dayOffset) {
+        Calendar cal = Calendar.getInstance(TimeZone.getDefault());
+        cal.add(Calendar.DAY_OF_YEAR, Math.max(0, dayOffset));
+        cal.set(Calendar.HOUR_OF_DAY, hour);
+        cal.set(Calendar.MINUTE, minute);
+        cal.set(Calendar.SECOND, 0);
+        cal.set(Calendar.MILLISECOND, 0);
+        long t = cal.getTimeInMillis();
+        if (t <= System.currentTimeMillis() + 1000L && dayOffset <= 0) {
+            cal.add(Calendar.DAY_OF_YEAR, 1);
+            t = cal.getTimeInMillis();
+        }
+        return t;
     }
     private static void cancelPending(Context c,String id){
         AlarmManager m=manager(c);if(m==null)return;
@@ -81,8 +105,18 @@ public class CortanaAlarmStore {
         return "failed";
     }
     public static synchronized String scheduleDailyOrNext(Context c,int h,int m,String label){
-        try {JSONObject o=new JSONObject();o.put("hour",h);o.put("minute",m);o.put("label",label);o.put("enabled",true);return upsert(c,o.toString());}
-        catch(Exception e){return "failed";}
+        return scheduleDailyOrNext(c, h, m, label, 0);
+    }
+    public static synchronized String scheduleDailyOrNext(Context c,int h,int m,String label,int dayOffset){
+        try {
+            JSONObject o=new JSONObject();
+            o.put("hour",h);
+            o.put("minute",m);
+            o.put("label",label);
+            o.put("enabled",true);
+            if(dayOffset>0) o.put("dayOffset",dayOffset);
+            return upsert(c,o.toString());
+        } catch(Exception e){return "failed";}
     }
     public static synchronized String upsert(Context c,String json){
         try {
@@ -95,9 +129,10 @@ public class CortanaAlarmStore {
             if(h<0||h>23||m<0||m>59||mask<0||mask>127)return "failed";
             int vol=in.optInt("volume",100),snooze=in.optInt("snoozeMinutes",5);
             if(vol<1||vol>100||snooze<1||snooze>60)return "failed";
+            int dayOffset=in.optInt("dayOffset",0);
             String label=in.optString("label","").trim();
             if(label.length()>80)return "failed";
-            if(label.isEmpty())label=String.format(Locale.US,"Cortana Alarm %02d:%02d",h,m);
+            if(label.isEmpty())label="Cortana Alarm " + formatDisplayTime(c, h, m);
             String tone=in.optString("toneUri","");
             String oldTone=idx<0?"":a.getJSONObject(idx).optString("toneUri","");
             String pickedTone="";
@@ -114,7 +149,10 @@ public class CortanaAlarmStore {
             o.put("id",id);o.put("hour",h);o.put("minute",m);o.put("repeatMask",mask);o.put("dayMinutes",times);
             o.put("label",label);o.put("enabled",in.optBoolean("enabled",true));o.put("toneUri",tone);o.put("toneTitle",title);
             o.put("volume",vol);o.put("snoozeMinutes",snooze);o.put("vibrate",in.optBoolean("vibrate",true));
-            o.put("skipAtMs",0);o.put("triggerAtMs",next(o,System.currentTimeMillis()+1000));
+            long triggerAt = (mask == 0 && dayOffset > 0)
+                ? nextWithDayOffset(h, m, dayOffset)
+                : next(o, System.currentTimeMillis()+1000);
+            o.put("skipAtMs",0);o.put("triggerAtMs",triggerAt);
             if(o.optLong("triggerAtMs")<0)return "failed";
             return replace(c,a,idx,o);
         }catch(Exception e){return "failed";}
@@ -190,6 +228,15 @@ public class CortanaAlarmStore {
     public static String getRingingAlarmId(Context c){return prefs(c).getString(KEY_RINGING_ID,"");}
     public static String getRingingAlarmLabel(Context c){return prefs(c).getString(KEY_RINGING_LABEL,"");}
     public static synchronized String listAlarmsJson(Context c){
-        JSONObject r=new JSONObject();try{r.put("alarms",load(c));r.put("ringingId",getRingingAlarmId(c));r.put("ringingLabel",getRingingAlarmLabel(c));r.put("exactAllowed",canScheduleExact(c));}catch(Exception ignored){}return r.toString();
+        JSONObject r=new JSONObject();
+        try{
+            r.put("alarms",load(c));
+            r.put("reminders",ReminderReceiver.loadActiveArray(c));
+            r.put("ringingId",getRingingAlarmId(c));
+            r.put("ringingLabel",getRingingAlarmLabel(c));
+            r.put("exactAllowed",canScheduleExact(c));
+            r.put("timeFormat24h",is24HourDisplay(c));
+        }catch(Exception ignored){}
+        return r.toString();
     }
 }

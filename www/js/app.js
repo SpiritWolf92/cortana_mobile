@@ -954,6 +954,9 @@
     const tFastPath = document.getElementById("toggle-local-fast-path");
     const tLocalChime = document.getElementById("toggle-local-chime");
     const tLocalSpeech = document.getElementById("toggle-local-speech");
+    const tTime24h = document.getElementById("toggle-time-24h");
+    const TIME_24H_KEY = "cortana_time_format_24h";
+    let use24Hour = localStorage.getItem(TIME_24H_KEY) !== "false";
     const tWake = document.getElementById("toggle-wake-word");
     const tMute = document.getElementById("toggle-mute");
     const dStatus = document.getElementById("meta-device-status");
@@ -1004,12 +1007,22 @@
         if (tFastPath) tFastPath.checked = st.localFastPathEnabled !== false;
         if (tLocalChime) tLocalChime.checked = st.localConfirmChimeEnabled !== false;
         if (tLocalSpeech) tLocalSpeech.checked = st.localConfirmSpeechEnabled !== false;
+        use24Hour = st.timeFormat24h !== false;
+        if (tTime24h) tTime24h.checked = use24Hour;
         if (tWake) tWake.checked = !!st.wakeWordEnabled;
         if (tMute) tMute.checked = !!st.muted;
 
         setBadge(badgeAlarm, !!st.exactAlarmAllowed);
         setBadge(badgeDnd, !!st.dndAllowed);
         setBadge($("badge-perm-fullscreen"), !!st.fullScreenAlarmAllowed);
+        const bBatt = $("badge-perm-battery");
+        if (bBatt) {
+          bBatt.textContent = st.batteryOptimizationIgnored ? "Unrestricted" : "Restricted";
+          bBatt.classList.toggle("allowed", !!st.batteryOptimizationIgnored);
+          bBatt.classList.toggle("denied", !st.batteryOptimizationIgnored);
+        }
+        const exitEl = $("meta-exit-reason");
+        if (exitEl) exitEl.textContent = st.lastExitReason || "None recorded";
         $("badge-spotify").textContent=st.spotifyAuthorized?"Connected":"Not connected";
         $("meta-wake-input").textContent=st.wakeInput || "—";
         if (alarmsPermWarn) alarmsPermWarn.classList.toggle("hidden", !!st.exactAlarmAllowed);
@@ -1056,10 +1069,24 @@
     const dayNames=["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
     let editing=null, pickRequest="", activeToneUri="", activeToneTitle="System alarm", listFingerprint="";
     const editor=$("alarm-editor"), editorError=$("editor-error");
-    const fmt=(h,m)=>String(h).padStart(2,"0")+":"+String(m).padStart(2,"0");
+    const fmt24=(h,m)=>String(h).padStart(2,"0")+":"+String(m).padStart(2,"0");
+    const fmt=(h,m)=>{
+      if(use24Hour) return fmt24(h,m);
+      const ampm=h>=12?"PM":"AM";
+      const h12=h%12===0?12:h%12;
+      return h12+":"+String(m).padStart(2,"0")+" "+ampm;
+    };
     function clockText(a){
       if(a.enabled && a.triggerAtMs>0) { const d=new Date(a.triggerAtMs);return fmt(d.getHours(),d.getMinutes()); }
       return a.hour>=0 && a.minute>=0?fmt(a.hour,a.minute):"—";
+    }
+    function formatCountdownMs(targetMs){
+      const rem=Math.max(0,targetMs-Date.now());
+      const totalSec=Math.ceil(rem/1000);
+      if(totalSec<60) return "In "+totalSec+"s";
+      const mins=Math.ceil(rem/60000);
+      if(mins>=1440)return "In "+Math.floor(mins/1440)+"d "+Math.floor(mins%1440/60)+"h";
+      return "In "+(mins>=60?Math.floor(mins/60)+"h ":"")+(mins%60)+"m";
     }
     function repeatText(a){
       const mask=Number(a.repeatMask)||0;
@@ -1086,12 +1113,12 @@
       const inp=document.createElement("input");inp.type="checkbox";inp.checked=on;inp.setAttribute("aria-label",label);
       wrap.append(inp,document.createElement("span"));return [wrap,inp];
     }
-    function openEditor(a){
+    function openEditor(a, mode="single"){
       editing=a||null;pickRequest="";showEditorError("");
-      $("alarm-editor-title").textContent=a?"EDIT ALARM":"ADD ALARM";
+      $("alarm-editor-title").textContent=a?"EDIT ALARM":(mode==="repeat"?"REPEATING ALARM":"SINGLE ALARM");
       $("btn-delete-alarm").classList.toggle("hidden",!a);
       const now=new Date(Date.now()+60000);
-      inputAlarmTime.value=a&&a.hour>=0?fmt(a.hour,a.minute):fmt(now.getHours(),now.getMinutes());
+      inputAlarmTime.value=a&&a.hour>=0?fmt24(a.hour,a.minute):fmt24(now.getHours(),now.getMinutes());
       inputAlarmLabel.value=a?.label||"";$("alarm-enabled").checked=a?a.enabled!==false:true;
       $("alarm-volume").value=a?.volume||100;$("alarm-volume-label").textContent=$("alarm-volume").value+"%";
       $("alarm-snooze").value=String(a?.snoozeMinutes||5);$("alarm-vibrate").checked=a?.vibrate!==false;
@@ -1103,10 +1130,11 @@
         const row=document.createElement("div");row.className="editor-row day-row";
         const label=document.createElement("span");label.textContent=dayNames[d];
         const timer=document.createElement("input");timer.type="time";timer.setAttribute("aria-label",dayNames[d]+" time");
-        const custom=a?.dayMinutes?.[d];timer.value=Number.isInteger(custom)&&custom>=0?fmt(Math.floor(custom/60),custom%60):inputAlarmTime.value;
+        const custom=a?.dayMinutes?.[d];timer.value=Number.isInteger(custom)&&custom>=0?fmt24(Math.floor(custom/60),custom%60):inputAlarmTime.value;
         timer.dataset.custom=Number.isInteger(custom)&&custom>=0?"yes":"no";
         timer.addEventListener("change",()=>{timer.dataset.custom="yes";refreshEditorSummary();});
-        const [toggle,check]=makeToggle(Boolean((a?.repeatMask||0)&(1<<d)),dayNames[d]+" repeat");
+        const defaultMask=a?(a.repeatMask||0):(mode==="repeat"?62:0);
+        const [toggle,check]=makeToggle(Boolean(defaultMask&(1<<d)),dayNames[d]+" repeat");
         const sync=()=>{row.classList.toggle("selected",check.checked);timer.disabled=!check.checked;};
         check.addEventListener("change",()=>{sync();refreshEditorSummary();});sync();
         row.append(label,timer,toggle);days.append(row);
@@ -1143,11 +1171,28 @@
           const ringing=data.alarms?.find(a=>a.id===data.ringingId);btnAlarmSnooze.textContent="Snooze "+(ringing?.snoozeMinutes||5)+"m";
         }else alarmBanner.classList.add("hidden");
         if(el.alarmsBackdrop.classList.contains("hidden")&&!force)return;
-        const alarms=(data.alarms||[]).filter(a=>a && (!a.isSnooze||a.enabled)).sort((a,b)=>clockText(a).localeCompare(clockText(b)));
-        const fingerprint=JSON.stringify(alarms)+Math.floor(Date.now()/60000);
+        if(typeof data.timeFormat24h==="boolean") use24Hour = data.timeFormat24h;
+        const alarms=(data.alarms||[]).filter(a=>a && (!a.isSnooze||a.enabled)).sort((a,b)=>(Number(a.triggerAtMs)||0)-(Number(b.triggerAtMs)||0));
+        const timers=(data.reminders||[]).filter(r=>r && Number(r.triggerAtMs)>Date.now()).sort((a,b)=>Number(a.triggerAtMs)-Number(b.triggerAtMs));
+        const fingerprint=JSON.stringify({alarms,timers,use24Hour})+Math.floor(Date.now()/15000);
         if(!force && fingerprint===listFingerprint)return;
         listFingerprint=fingerprint;alarmsList.replaceChildren();
-        if(!alarms.length){alarmsList.textContent="No alarms yet. Tap + to create one.";return;}
+        if(!alarms.length && !timers.length){alarmsList.textContent="No scheduled alarms or timers. Tap + to create one.";return;}
+        for(const r of timers){
+          const card=document.createElement("article");card.className="alarm-card enabled schedule-card-timer";
+          const d=new Date(Number(r.triggerAtMs));
+          const time=document.createElement("button");time.type="button";time.className="alarm-timebox";time.textContent="⏱ "+fmt(d.getHours(),d.getMinutes());time.setAttribute("aria-label","Edit timer "+(r.label||r.text||"Timer"));
+          time.addEventListener("click",()=>openTimerEditor(r));
+          const details=document.createElement("div");details.className="alarm-details";details.setAttribute("role","button");details.tabIndex=0;details.addEventListener("click",()=>openTimerEditor(r));details.addEventListener("keydown",e=>{if(e.key==="Enter")openTimerEditor(r);});
+          const count=document.createElement("span");count.className="alarm-countdown";count.textContent=formatCountdownMs(Number(r.triggerAtMs));
+          const name=document.createElement("strong");name.textContent=r.label||r.text||"Timer";
+          const rep=document.createElement("small");rep.textContent=(r.kind==="reminder"?"Reminder":"Timer")+" · At "+fmt(d.getHours(),d.getMinutes());
+          details.append(count,name,rep);
+          const del=document.createElement("button");del.className="alarm-skip";del.type="button";del.textContent="✕";del.title="Cancel timer";del.setAttribute("aria-label","Cancel "+(r.label||r.text||"timer"));
+          del.addEventListener("click",()=>{wb?.cancelTimer?.(r.id);refreshAlarmsUi(true);});
+          const spacer=document.createElement("span");spacer.className="perm-badge allowed";spacer.textContent="ON";
+          card.append(time,details,del,spacer);alarmsList.append(card);
+        }
         for(const a of alarms){
           const card=document.createElement("article");card.className="alarm-card "+(a.enabled?"enabled":"disabled");
           const time=document.createElement("button");time.type="button";time.className="alarm-timebox";time.textContent="◷ "+clockText(a);time.setAttribute("aria-label","Edit "+a.label);
@@ -1166,7 +1211,46 @@
         }
       } catch (_) {showAlarmsError("Could not load alarm state.");}
     }
-    $("btn-add-alarm").addEventListener("click",()=>openEditor(null));
+    const fabWrap=$("schedule-fab-wrap"), fabMenu=$("schedule-fab-menu"), fabBtn=$("btn-add-alarm");
+    const setFabOpen=(open)=>{
+      if(fabWrap) fabWrap.classList.toggle("open",open);
+      if(fabMenu) fabMenu.classList.toggle("hidden",!open);
+      if(fabBtn) fabBtn.setAttribute("aria-expanded",String(open));
+    };
+    fabBtn.addEventListener("click",()=>setFabOpen(fabMenu?fabMenu.classList.contains("hidden"):true));
+    $("btn-fab-repeat").addEventListener("click",()=>{setFabOpen(false);openEditor(null,"repeat");});
+    $("btn-fab-single").addEventListener("click",()=>{setFabOpen(false);openEditor(null,"single");});
+    let editingTimer=null;
+    const timerEditor=$("timer-editor"), timerErr=$("timer-editor-error");
+    function showTimerError(msg){if(timerErr){timerErr.textContent=msg||"";timerErr.classList.toggle("hidden",!msg);}}
+    function openTimerEditor(r){
+      editingTimer=r||null;showTimerError("");
+      $("timer-editor-title").textContent=r?"EDIT TIMER":"ADD TIMER";
+      $("btn-delete-timer").classList.toggle("hidden",!r);
+      const remSec=r?Math.max(1,Math.ceil((Number(r.triggerAtMs)-Date.now())/1000)):300;
+      $("input-timer-hours").value=String(Math.floor(remSec/3600));
+      $("input-timer-minutes").value=String(Math.floor((remSec%3600)/60));
+      $("input-timer-seconds").value=String(remSec%60);
+      $("input-timer-label").value=r?(r.label||r.text||""):"";
+      timerEditor.classList.remove("hidden");
+    }
+    function closeTimerEditor(){timerEditor.classList.add("hidden");editingTimer=null;}
+    $("btn-fab-timer").addEventListener("click",()=>{setFabOpen(false);openTimerEditor(null);});
+    $("btn-timer-back").addEventListener("click",closeTimerEditor);
+    $("btn-timer-cancel").addEventListener("click",closeTimerEditor);
+    $("btn-delete-timer").addEventListener("click",()=>{if(editingTimer&&wb?.cancelTimer){wb.cancelTimer(editingTimer.id);closeTimerEditor();refreshAlarmsUi(true);showToast("Timer cancelled");}});
+    $("timer-add-form").addEventListener("submit",(e)=>{
+      e.preventDefault();showTimerError("");
+      const h=Math.max(0,parseInt($("input-timer-hours").value||"0",10)||0);
+      const m=Math.max(0,parseInt($("input-timer-minutes").value||"0",10)||0);
+      const s=Math.max(0,parseInt($("input-timer-seconds").value||"0",10)||0);
+      const total=h*3600+m*60+s;
+      if(total<1||total>86400){showTimerError("Enter a duration between 1 second and 24 hours.");return;}
+      if(!wb?.saveTimerJson){showTimerError("Native timer scheduler is unavailable.");return;}
+      const status=wb.saveTimerJson(JSON.stringify({id:editingTimer?.id||"",seconds:total,label:$("input-timer-label").value.trim()||"Timer"}));
+      if(status!=="succeeded"){showTimerError(status==="denied"?"Allow notifications in Settings first.":"Timer could not be started.");return;}
+      closeTimerEditor();refreshAlarmsUi(true);showToast(editingTimer?"Timer updated":"Timer started");
+    });
     $("btn-editor-back").addEventListener("click",closeEditor);
     $("btn-editor-cancel").addEventListener("click",closeEditor);
     $("btn-delete-alarm").addEventListener("click",()=>{if(editing&&window.confirm("Delete this alarm?")){wb.cancelAlarm(editing.id);closeEditor();refreshAlarmsUi(true);}});
@@ -1202,7 +1286,7 @@
       });
     }
     if (el.btnCloseAlarms && el.alarmsBackdrop) {
-      el.btnCloseAlarms.addEventListener("click", () => el.alarmsBackdrop.classList.add("hidden"));
+      el.btnCloseAlarms.addEventListener("click", () => { setFabOpen(false); el.alarmsBackdrop.classList.add("hidden"); });
     }
 
     if (alarmAddForm && inputAlarmTime) {
@@ -1253,6 +1337,14 @@
       if (wb && typeof wb.setLocalConfirmSpeechEnabled === "function") wb.setLocalConfirmSpeechEnabled(tLocalSpeech.checked);
       refreshDeviceUi();
     });
+    if (tTime24h) tTime24h.addEventListener("change", () => {
+      use24Hour = tTime24h.checked;
+      localStorage.setItem(TIME_24H_KEY, String(use24Hour));
+      if (wb && typeof wb.set24HourDisplay === "function") wb.set24HourDisplay(use24Hour);
+      listFingerprint = "";
+      refreshAlarmsUi(true);
+      refreshEditorSummary();
+    });
     if (tWake) tWake.addEventListener("change", () => {
       if (wb && typeof wb.setWakeWordEnabled === "function") wb.setWakeWordEnabled(tWake.checked);
       refreshDeviceUi();
@@ -1274,6 +1366,8 @@
     };
     if (btnAlarmPerm) btnAlarmPerm.addEventListener("click", openAlarmPerm);
     $("btn-perm-fullscreen").addEventListener("click",()=>wb?.requestFullScreenAlarmPermission?.());
+    const btnBatt = $("btn-perm-battery");
+    if (btnBatt) btnBatt.addEventListener("click",()=>wb?.requestIgnoreBatteryOptimizations?.());
     $("btn-spotify-setup").addEventListener("click",()=>wb?.openSpotifySetup?.());
     if (btnAlarmsOpenPerm) btnAlarmsOpenPerm.addEventListener("click", openAlarmPerm);
     if (btnDndPerm) btnDndPerm.addEventListener("click", () => {

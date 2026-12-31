@@ -145,9 +145,18 @@ public class ActionRouter {
         if (!args.has("seconds") || !(args.opt("seconds") instanceof Number)) return "failed";
         int seconds = args.optInt("seconds", -1);
         if (seconds < 1 || seconds > 86400) return "failed";
+        String label = args.optString("label", "").trim();
+        if (!label.isEmpty()) {
+            // Contextual labeled timer stays inside Cortana's unified Schedule Hub
+            // (single execution authority, zero duplicate AlarmClock timer).
+            String status = ReminderReceiver.scheduleLabeledTimer(context, seconds, label);
+            if ("succeeded".equals(status)) return "succeeded";
+            if ("denied".equals(status)) return "denied";
+        }
         try {
             Intent i = new Intent(AlarmClock.ACTION_SET_TIMER);
             i.putExtra(AlarmClock.EXTRA_LENGTH, seconds);
+            if (!label.isEmpty()) i.putExtra(AlarmClock.EXTRA_MESSAGE, label);
             i.putExtra(AlarmClock.EXTRA_SKIP_UI, true);
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             if (i.resolveActivity(context.getPackageManager()) == null) return "unsupported";
@@ -167,8 +176,9 @@ public class ActionRouter {
         int minute = args.optInt("minute", -1);
         if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return "failed";
         String label = args.optString("label", "");
+        int dayOffset = args.optInt("dayOffset", 0);
         // Native Cortana alarm system (no Better Alarm integration).
-        return CortanaAlarmStore.scheduleDailyOrNext(context, hour, minute, label);
+        return CortanaAlarmStore.scheduleDailyOrNext(context, hour, minute, label, dayOffset);
     }
 
     private String handleFlashlightSet(JSONObject args) {

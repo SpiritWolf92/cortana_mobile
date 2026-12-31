@@ -38,6 +38,8 @@ jobs:
           python3 tests/test_v032.py
           python3 tests/test_v033.py
           python3 tests/test_v034.py
+          python3 tests/test_v035.py
+          python3 tests/test_v036.py
           npm run test:ui
           node tests/test_api_v034.cjs
           for f in www/js/*.js; do node --check "$f"; done
@@ -164,6 +166,7 @@ jobs:
               "android.permission.RECEIVE_BOOT_COMPLETED",
               "android.permission.ACCESS_NOTIFICATION_POLICY",
               "android.permission.ACCESS_COARSE_LOCATION",
+              "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
           ]:
               if perm not in existing:
                   el = ET.Element("uses-permission")
@@ -636,6 +639,8 @@ jobs:
                   public static final String KEY_LAST_AUTHORITY = "last_execution_authority";
                   public static final String KEY_WAKE_WORD_STATUS = "wake_word_status";
                   public static final String KEY_WAKE_WORD_ERROR = "wake_word_error";
+                  public static final String KEY_TIME_FORMAT_24H = CortanaAlarmStore.KEY_TIME_FORMAT_24H;
+                  public static final String KEY_LAST_EXIT_REASON = "last_exit_reason";
 
                   private final Context context;
                   private final java.lang.ref.WeakReference<MainActivity> activity;
@@ -730,6 +735,38 @@ jobs:
                   }
 
                   @JavascriptInterface
+                  public void set24HourDisplay(boolean is24h) {
+                      CortanaAlarmStore.set24HourDisplay(context, is24h);
+                  }
+
+                  @JavascriptInterface
+                  public boolean is24HourDisplay() {
+                      return CortanaAlarmStore.is24HourDisplay(context);
+                  }
+
+                  @JavascriptInterface
+                  public void requestIgnoreBatteryOptimizations() {
+                      if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+                          try {
+                              android.os.PowerManager pm = (android.os.PowerManager) context.getSystemService(Context.POWER_SERVICE);
+                              if (pm != null && pm.isIgnoringBatteryOptimizations(context.getPackageName())) return;
+                              android.content.Intent i = new android.content.Intent(
+                                  android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                  android.net.Uri.parse("package:" + context.getPackageName())
+                              ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                              context.startActivity(i);
+                          } catch (Exception e) {
+                              try {
+                                  android.content.Intent fallback = new android.content.Intent(
+                                      android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS
+                                  ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                                  context.startActivity(fallback);
+                              } catch (Exception ignored) {}
+                          }
+                      }
+                  }
+
+                  @JavascriptInterface
                   public void setWakeWordEnabled(boolean enabled) {
                       SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
                       if (enabled && androidx.core.content.ContextCompat.checkSelfPermission(
@@ -816,6 +853,14 @@ jobs:
                           out.put("lastExecutionAuthority", p.getString(KEY_LAST_AUTHORITY, "none"));
                           out.put("wakeWordStatus", p.getString(KEY_WAKE_WORD_STATUS, "stopped"));
                           out.put("wakeWordError", p.getString(KEY_WAKE_WORD_ERROR, ""));
+                          out.put("timeFormat24h", CortanaAlarmStore.is24HourDisplay(context));
+                          out.put("lastExitReason", p.getString(KEY_LAST_EXIT_REASON, ""));
+                          boolean batteryExempt = true;
+                          if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+                              android.os.PowerManager pm = (android.os.PowerManager) context.getSystemService(Context.POWER_SERVICE);
+                              batteryExempt = pm != null && pm.isIgnoringBatteryOptimizations(context.getPackageName());
+                          }
+                          out.put("batteryOptimizationIgnored", batteryExempt);
                           long age=android.os.SystemClock.elapsedRealtime()-p.getLong("wake_input_time",-100000L);
                           out.put("spotifyAuthorized",p.getBoolean("spotify_authorized",false));
                           out.put("wakeInput",p.getBoolean(KEY_WAKE_WORD,false)?(age>=0&&age<5000?p.getString("wake_input","Waiting for samples"):"No recent microphone samples"+(p.getLong("wake_last_hit",0)>0?" · previous trigger recorded":"")):"Off");
@@ -854,6 +899,22 @@ jobs:
 
                   @JavascriptInterface
                   public String saveAlarmJson(String json) { return CortanaAlarmStore.upsert(context, json); }
+
+                  @JavascriptInterface
+                  public String saveTimerJson(String json) {
+                      try {
+                          org.json.JSONObject obj = new org.json.JSONObject(json);
+                          String id = obj.optString("id", "");
+                          int seconds = obj.optInt("seconds", 0);
+                          String label = obj.optString("label", "Timer");
+                          return ReminderReceiver.scheduleLabeledTimer(context, id, seconds, label);
+                      } catch (Exception e) {
+                          return "failed";
+                      }
+                  }
+
+                  @JavascriptInterface
+                  public boolean cancelTimer(String id) { return ReminderReceiver.cancel(context, id); }
 
                   @JavascriptInterface
                   public String setAlarmEnabled(String id, boolean enabled) { return CortanaAlarmStore.setEnabled(context,id,enabled); }
@@ -896,6 +957,17 @@ jobs:
                   private org.json.JSONObject executeLocalParsedCommand(OfflineCommandParser.ParsedCommand cmd, long startMs) {
                       org.json.JSONObject out = new org.json.JSONObject();
                       try {
+                          if ("reminder.ask_time".equals(cmd.action)) {
+                              long elapsedMs = Math.max(0L, android.os.SystemClock.elapsedRealtime() - startMs);
+                              out.put("matched", true);
+                              out.put("action", cmd.action);
+                              out.put("status", "clarify");
+                              out.put("latencyMs", elapsedMs);
+                              out.put("authority", "local");
+                              out.put("reply", cmd.confirmationText);
+                              dispatchLocalFeedbackAsync(cmd.confirmationText, true);
+                              return out;
+                          }
                           DeviceProtocolClient proto = new DeviceProtocolClient(context);
                           ActionRouter router = new ActionRouter(context, proto);
                           org.json.JSONObject data = new org.json.JSONObject();
@@ -951,7 +1023,7 @@ jobs:
                               return out.toString();
                           }
                           long startMs = android.os.SystemClock.elapsedRealtime();
-                          OfflineCommandParser.ParsedCommand cmd = OfflineCommandParser.parse(text);
+                          OfflineCommandParser.ParsedCommand cmd = OfflineCommandParser.parse(text, CortanaAlarmStore.is24HourDisplay(context));
                           if (cmd == null) {
                               out.put("matched", false);
                               return out.toString();
@@ -982,7 +1054,7 @@ jobs:
                               out.put("transcript", transcript);
                               return out.toString();
                           }
-                          OfflineCommandParser.ParsedCommand cmd = OfflineCommandParser.parse(transcript);
+                          OfflineCommandParser.ParsedCommand cmd = OfflineCommandParser.parse(transcript, CortanaAlarmStore.is24HourDisplay(context));
                           if (cmd == null) {
                               out.put("matched", false);
                               out.put("transcript", transcript);
@@ -1093,7 +1165,8 @@ jobs:
                       android.content.SharedPreferences prefs = context.getSharedPreferences(WidgetBridge.PREFS_NAME, Context.MODE_PRIVATE);
                       String baseUrl = prefs.getString(WidgetBridge.KEY_URL, "");
                       String token = prefs.getString(WidgetBridge.KEY_TOKEN, "");
-                      if (baseUrl.isEmpty() || token.isEmpty()) {
+                      boolean localFast = prefs.getBoolean(WidgetBridge.KEY_LOCAL_FAST_PATH, true);
+                      if ((baseUrl.isEmpty() || token.isEmpty()) && !localFast) {
                           updateAll(context, "Open app to pair", "PAIR");
                           return;
                       }
@@ -1222,7 +1295,8 @@ jobs:
                       android.content.SharedPreferences prefs = context.getSharedPreferences(WidgetBridge.PREFS_NAME, Context.MODE_PRIVATE);
                       String baseUrl = prefs.getString(WidgetBridge.KEY_URL, "");
                       String token = prefs.getString(WidgetBridge.KEY_TOKEN, "");
-                      if (baseUrl.isEmpty() || token.isEmpty()) {
+                      boolean localFast = prefs.getBoolean(WidgetBridge.KEY_LOCAL_FAST_PATH, true);
+                      if ((baseUrl.isEmpty() || token.isEmpty()) && !localFast) {
                           updateAll(context, R.drawable.orb_error);
                           return;
                       }
@@ -1359,9 +1433,27 @@ jobs:
                       return null;
                   }
 
+                  private void recordLastProcessExitReason() {
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                          try {
+                              android.app.ActivityManager am = (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
+                              if (am == null) return;
+                              java.util.List<android.app.ApplicationExitInfo> reasons = am.getHistoricalProcessExitReasons(getPackageName(), 0, 1);
+                              if (reasons != null && !reasons.isEmpty()) {
+                                  android.app.ApplicationExitInfo info = reasons.get(0);
+                                  String desc = "code=" + info.getReason() + (info.getDescription() != null && !info.getDescription().isEmpty() ? " " + info.getDescription() : "");
+                                  getSharedPreferences(WidgetBridge.PREFS_NAME, MODE_PRIVATE).edit()
+                                      .putString(WidgetBridge.KEY_LAST_EXIT_REASON, desc)
+                                      .apply();
+                              }
+                          } catch (Throwable ignored) {}
+                      }
+                  }
+
                   @Override
                   public void onCreate() {
                       super.onCreate();
+                      recordLastProcessExitReason();
                       protocolClient = new DeviceProtocolClient(this);
                       actionRouter = new ActionRouter(this, protocolClient);
                       offlineStt = new OfflineSttEngine(this);
@@ -1408,11 +1500,10 @@ jobs:
                               @Override
                               public void onStatusChanged(String status) {
                                   String err = wakeWord != null ? wakeWord.getLastError() : "";
-                                  boolean fatal = "mic_denied".equals(status)
-                                      || "model_unavailable".equals(status)
-                                      || "error".equals(status);
-                                  persistWakeStatus(status, err, fatal);
-                                  if (fatal && !busy.get() && !recording.get()) {
+                                  boolean disableToggle = "mic_denied".equals(status);
+                                  boolean stopSvc = disableToggle || "model_unavailable".equals(status);
+                                  persistWakeStatus(status, err, disableToggle);
+                                  if (stopSvc && !busy.get() && !recording.get()) {
                                       stopForegroundAndSelf();
                                   }
                               }
@@ -1421,7 +1512,9 @@ jobs:
                       wakeWord.setMuted(p.getBoolean(WidgetBridge.KEY_MUTED, false));
                       boolean started = wakeWord.start();
                       if (!started) {
-                          persistWakeStatus(wakeWord.getStatus(), wakeWord.getLastError(), true);
+                          String st = wakeWord.getStatus();
+                          boolean disableToggle = "mic_denied".equals(st);
+                          persistWakeStatus(st, wakeWord.getLastError(), disableToggle);
                           if (!busy.get() && !recording.get()) {
                               stopForegroundAndSelf();
                           }
@@ -1560,6 +1653,7 @@ jobs:
                   }
 
                   private volatile boolean dismissedThisTurn = false;
+                  private volatile boolean localCommandCompletedThisTurn = false;
                   private volatile boolean cancelledByUser = false;
                   private volatile String lastAssistantReply = "";
 
@@ -1652,6 +1746,7 @@ jobs:
                           boolean firstTurn = true;
                           while (!isCancelled(myTurn)) {
                               dismissedThisTurn = false;
+                              localCommandCompletedThisTurn = false;
                               byte[] wav;
                               if (firstTurn) {
                                   firstTurn = false;
@@ -1679,7 +1774,7 @@ jobs:
                               setAnimatedState("think", "Thinking...", "...");
                               updateNotification("Waiting for Cortana...");
                               String endStatus = sendAndPlay(baseUrl, token, wav, speak, myTurn);
-                              if (isCancelled(myTurn) || dismissedThisTurn) {
+                              if (isCancelled(myTurn) || dismissedThisTurn || localCommandCompletedThisTurn) {
                                   if (turnSeq.get() == myTurn) {
                                       CortanaVoiceWidget.updateAll(this, "", "MIC");
                                       CortanaOrbWidget.updateAll(this, R.drawable.orb_idle);
@@ -1804,11 +1899,17 @@ jobs:
                           confirmLocal("I didn't catch that offline.", false);
                           return "Offline: no speech";
                       }
-                      OfflineCommandParser.ParsedCommand cmd = OfflineCommandParser.parse(transcript);
+                      OfflineCommandParser.ParsedCommand cmd = OfflineCommandParser.parse(transcript, CortanaAlarmStore.is24HourDisplay(this));
                       if (cmd == null) {
                           String msg = "Cortana's server isn't reachable. I can still handle alarms, timers, reminders, flashlight, volume, DND, and opening apps.";
                           confirmLocal(msg, false);
                           return "Server unavailable";
+                      }
+                      if ("reminder.ask_time".equals(cmd.action)) {
+                          confirmLocal(cmd.confirmationText, true);
+                          localCommandCompletedThisTurn = true;
+                          dismissedThisTurn = true;
+                          return null;
                       }
                       try {
                           // Reuse ActionRouter with exact typed arguments; offline bypasses desktop registration
@@ -1831,6 +1932,8 @@ jobs:
                           String status = executeOfflineViaRouter(cmd);
                           if ("succeeded".equals(status)) {
                               confirmLocal(cmd.confirmationText, true);
+                              localCommandCompletedThisTurn = true;
+                              dismissedThisTurn = true;
                               return null;
                           }
                           confirmLocal("Couldn't run that command: " + status + ".", false);
@@ -1844,10 +1947,13 @@ jobs:
                   private String executeOfflineViaRouter(OfflineCommandParser.ParsedCommand cmd) {
                       try {
                           if ("alarm.set".equals(cmd.action)) {
-                              return CortanaAlarmStore.scheduleDailyOrNext(this, cmd.arguments.getInt("hour"), cmd.arguments.getInt("minute"), "");
+                              return CortanaAlarmStore.scheduleDailyOrNext(this, cmd.arguments.getInt("hour"), cmd.arguments.getInt("minute"), cmd.arguments.optString("label", ""), cmd.arguments.optInt("dayOffset", 0));
                           }
                           if ("reminder.set".equals(cmd.action)) {
                               return ReminderReceiver.schedule(this, cmd.arguments.getInt("seconds"), cmd.arguments.getString("text"));
+                          }
+                          if ("timer.set".equals(cmd.action) && !cmd.arguments.optString("label", "").isEmpty()) {
+                              return ReminderReceiver.scheduleLabeledTimer(this, cmd.arguments.getInt("seconds"), cmd.arguments.getString("label"));
                           }
                           // Reuse ActionRouter for all other allowlisted handlers via temporary offline grant.
                           JSONObject data = new JSONObject();
@@ -1881,8 +1987,21 @@ jobs:
                           if (isDismissPhrase(fastTranscript) || looksLikeSelfEcho(fastTranscript, lastAssistantReply)) { dismissedThisTurn = true; return null; }
                           if (isCancelled(myTurn)) return null;
                           if(!localFastPath){serverReachable=isServerReachableBeforeSend(baseUrl);reachabilityChecked=true;}
-                          OfflineCommandParser.ParsedCommand fastCmd = (localFastPath || !serverReachable) ? OfflineCommandParser.parse(fastTranscript) : null;
+                          OfflineCommandParser.ParsedCommand fastCmd = (localFastPath || !serverReachable) ? OfflineCommandParser.parse(fastTranscript, CortanaAlarmStore.is24HourDisplay(this)) : null;
                           if (fastCmd != null) {
+                              if ("reminder.ask_time".equals(fastCmd.action)) {
+                                  long elapsedLocal = android.os.SystemClock.elapsedRealtime() - localStartMs;
+                                  lastLocalLatencyMs = elapsedLocal;
+                                  lastExecutionAuthority = "local";
+                                  fpPrefs.edit()
+                                      .putLong(WidgetBridge.KEY_LAST_LOCAL_MS, elapsedLocal)
+                                      .putString(WidgetBridge.KEY_LAST_AUTHORITY, "local")
+                                      .apply();
+                                  confirmLocal(fastCmd.confirmationText, true);
+                                  localCommandCompletedThisTurn = true;
+                                  dismissedThisTurn = true;
+                                  return null;
+                              }
                               String status = executeOfflineViaRouter(fastCmd);
                               long elapsedLocal = android.os.SystemClock.elapsedRealtime() - localStartMs;
                               lastLocalLatencyMs = elapsedLocal;
@@ -1893,8 +2012,10 @@ jobs:
                                   .apply();
                               if ("succeeded".equals(status)) {
                                   confirmLocal(fastCmd.confirmationText, true);
-                                  if (!reachabilityChecked) serverReachable=isServerReachableBeforeSend(baseUrl);
-                                  if (!serverReachable) dismissedThisTurn = true;
+                                  // Restore idle cleanly after local confirmation; never loop into follow-up capture
+                                  // over TTS playback or forward a completed local command to the server.
+                                  localCommandCompletedThisTurn = true;
+                                  dismissedThisTurn = true;
                                   return null;
                               }
                               confirmLocal("Couldn't run that command: " + status + ".", false);

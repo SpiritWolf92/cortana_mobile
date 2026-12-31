@@ -196,7 +196,7 @@ public class WakeWordDetector {
 
         try {
             stream = spotter.createStream("");
-            long lastDiagnostic=0;int readFailures=0;int quietChunks=0;
+            long lastDiagnostic=0;int readFailures=0;int quietChunks=0;long chunksDecoded=0;int initRetries=0;
             while (running.get() && !Thread.currentThread().isInterrupted()) {
                 if (muted.get() || paused.get() || System.currentTimeMillis() < suppressUntilMs) {
                     if (recorder != null) {
@@ -220,13 +220,21 @@ public class WakeWordDetector {
                     if (recorder.getState() != AudioRecord.STATE_INITIALIZED) {
                         recorder.release();
                         recorder = null;
+                        initRetries++;
                         updateStatus("mic_busy");
-                        try { Thread.sleep(400); } catch (InterruptedException e) { break; }
+                        try { Thread.sleep(Math.min(2000L, 400L * initRetries)); } catch (InterruptedException e) { break; }
                         continue;
                     }
+                    initRetries = 0;
                     recorder.startRecording();
                     activeRecorder=recorder;
-                    if(recorder.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING)throw new IllegalStateException("Microphone did not start");
+                    if(recorder.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING){
+                        try{recorder.release();}catch(Exception ignored){}
+                        recorder=null;activeRecorder=null;
+                        updateStatus("mic_busy");
+                        try { Thread.sleep(500); } catch (InterruptedException e) { break; }
+                        continue;
+                    }
                     lastError = "";
                     updateStatus("starting");
                 }
@@ -252,9 +260,12 @@ public class WakeWordDetector {
                 }
                 if(now-lastDiagnostic>1000){
                     lastDiagnostic=now;
-                    String diag=silenced?"Android silenced microphone":quietChunks>=20?"No microphone signal":"Receiving audio · peak "+Math.round(peak*100f/32768f)+"%";
+                    int peakPct=Math.round(peak*100f/32768f);
+                    String diag=silenced?"Android silenced microphone":quietChunks>=20?"No microphone signal":"Receiving audio · peak "+peakPct+"% · decoded "+chunksDecoded;
                     context.getSharedPreferences(WidgetBridge.PREFS_NAME,Context.MODE_PRIVATE).edit()
-                        .putString("wake_input",diag).putLong("wake_input_time",now).apply();
+                        .putString("wake_input",diag).putLong("wake_input_time",now)
+                        .putLong("wake_chunks_decoded",chunksDecoded)
+                        .putInt("wake_last_peak_pct",peakPct).apply();
                     updateStatus(silenced?"mic_silenced":quietChunks>=20?"no_signal":"listening");
                 }
                 if(silenced)continue;
@@ -262,6 +273,7 @@ public class WakeWordDetector {
                 stream.acceptWaveform(chunk, SAMPLE_RATE);
                 while (spotter.isReady(stream)) {
                     spotter.decode(stream);
+                    chunksDecoded++;
                     String hit = spotter.getResult(stream).getKeyword();
                     if (hit != null && !hit.trim().isEmpty()) {
                         spotter.reset(stream);

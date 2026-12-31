@@ -10,7 +10,8 @@ import org.json.JSONObject;
 
 /**
  * Strict deterministic single-step parser for offline Android device commands.
- * Produces typed Protocol v1 action payloads matching ActionRouter's 7-action allowlist.
+ * Produces typed Protocol v1 action payloads matching ActionRouter's allowlist,
+ * plus clarification prompts when a reminder lacks a time (never guesses).
  * Returns null for ambiguous, multi-step, unsupported, or general-brain requests.
  */
 public class OfflineCommandParser {
@@ -20,13 +21,28 @@ public class OfflineCommandParser {
 
     private static final Pattern MULTI_STEP_RE = Pattern.compile("\\b(and then|then also|after that|and also)\\b");
     private static final Pattern TIMER_RE = Pattern.compile(
-        "^set\\s+(?:a\\s+)?timer\\s+(?:for\\s+)?(\\d+)\\s*(second|seconds|sec|secs|minute|minutes|min|mins|hour|hours|hr|hrs)$"
+        "^set\\s+(?:a\\s+)?timer\\s+(?:for\\s+)?(\\d+)\\s*(second|seconds|sec|secs|minute|minutes|min|mins|hour|hours|hr|hrs)(?:\\s+(?:for|called|named|to)\\s+(.+))?$"
     );
+    // Accepts 13:10, 13-10, 13.10, 13 10, 1310, 630 pm, 11.39 AM, 7 o'clock pm.
+    // Tightly scoped STT alias: "set [a/an] along" ONLY when structured as a valid alarm command with a valid time.
     private static final Pattern ALARM_RE = Pattern.compile(
-        "^(?:set\\s+(?:an?\\s+)?alarm|alarm)\\s+(?:for|at)?\\s*(?:(\\d{3,4})|(\\d{1,2})(?:\\s*[:.\\s]\\s*(\\d{2}))?(?:\\s*(?:o['’]?clock))?)\\s*(am|pm|a\\.m\\.|p\\.m\\.)?$"
+        "^(?:set\\s+(?:an?\\s+)?(?:alarm|along)|alarm)\\s+(?:for|at)\\s*(?:(\\d{3,4})|(\\d{1,2})(?:\\s*[:.\\-\\s]\\s*(\\d{2}))?(?:\\s*(?:o['’]?clock))?)\\s*(am|pm|a\\.m\\.|p\\.m\\.)?$"
     );
-    private static final Pattern REMINDER_RE = Pattern.compile(
+    // Bare "alarm 08:00" without preposition
+    private static final Pattern ALARM_SHORT_RE = Pattern.compile(
+        "^alarm\\s+(?:(\\d{3,4})|(\\d{1,2})(?:\\s*[:.\\-\\s]\\s*(\\d{2}))?(?:\\s*(?:o['’]?clock))?)\\s*(am|pm|a\\.m\\.|p\\.m\\.)?$"
+    );
+    // Contextual reminder -> labeled timer ("Remind me in 30 minutes to check dinner")
+    private static final Pattern REMINDER_IN_RE = Pattern.compile(
         "^remind\\s+me\\s+in\\s+(\\d+)\\s*(second|seconds|sec|secs|minute|minutes|min|mins|hour|hours|hr|hrs|day|days)\\s+to\\s+(.+)$"
+    );
+    // Contextual reminder -> labeled single alarm ("Remind me tomorrow at 08:00 to call Frank")
+    private static final Pattern REMINDER_AT_RE = Pattern.compile(
+        "^remind\\s+me\\s+(?:(today|tomorrow)\\s+)?at\\s*(?:(\\d{3,4})|(\\d{1,2})(?:\\s*[:.\\-\\s]\\s*(\\d{2}))?(?:\\s*(?:o['’]?clock))?)\\s*(am|pm|a\\.m\\.|p\\.m\\.)?(?:\\s+to\\s+(.+))?$"
+    );
+    // Missing-time reminder ("Remind me tomorrow", "Remind me tomorrow to call Frank") -> ask for time, never guess
+    private static final Pattern REMINDER_NO_TIME_RE = Pattern.compile(
+        "^remind\\s+me\\s+(tomorrow|today)(?:\\s+to\\s+(.+))?$"
     );
     private static final Pattern FLASHLIGHT_RE = Pattern.compile(
         "^(?:turn\\s+(?:the\\s+)?flashlight\\s+(on|off)|turn\\s+(on|off)\\s+(?:the\\s+)?flashlight)$"
@@ -51,7 +67,21 @@ public class OfflineCommandParser {
         }
     }
 
+    public static String formatClock(int hour, int minute, boolean is24Hour) {
+        if (is24Hour) {
+            return String.format(Locale.US, "%02d:%02d", hour, minute);
+        }
+        String ampm = hour >= 12 ? "PM" : "AM";
+        int h12 = hour % 12;
+        if (h12 == 0) h12 = 12;
+        return String.format(Locale.US, "%d:%02d %s", h12, minute, ampm);
+    }
+
     public static ParsedCommand parse(String rawTranscript) {
+        return parse(rawTranscript, true);
+    }
+
+    public static ParsedCommand parse(String rawTranscript, boolean is24Hour) {
         if (rawTranscript == null) return null;
         String s = rawTranscript.toLowerCase(Locale.US)
             .replaceAll("[,;]", " ")
@@ -74,58 +104,90 @@ public class OfflineCommandParser {
                 int val = Integer.parseInt(tm.group(1));
                 int sec = val * unitMultiplier(tm.group(2));
                 if (sec < 1 || sec > 86400) return null;
+                String label = tm.group(3) != null ? tm.group(3).trim() : "";
+                if (label.length() > 80) label = label.substring(0, 80);
                 JSONObject args = new JSONObject();
                 args.put("seconds", sec);
-                return new ParsedCommand("timer.set", args, "Timer set for " + val + " " + tm.group(2) + ".");
+                if (!label.isEmpty()) args.put("label", label);
+                String confirm = label.isEmpty()
+                    ? "Timer set for " + val + " " + tm.group(2) + "."
+                    : "Timer set for " + val + " " + tm.group(2) + ": " + label + ".";
+                return new ParsedCommand("timer.set", args, confirm);
             }
 
             Matcher am = ALARM_RE.matcher(s);
+            if (!am.matches()) am = ALARM_SHORT_RE.matcher(s);
             if (am.matches()) {
-                int hour;
-                int minute;
-                String compact = am.group(1);
-                String mer = am.group(4);
-                if (compact != null) {
-                    if (compact.length() == 3) {
-                        hour = Integer.parseInt(compact.substring(0, 1));
-                        minute = Integer.parseInt(compact.substring(1, 3));
-                    } else {
-                        hour = Integer.parseInt(compact.substring(0, 2));
-                        minute = Integer.parseInt(compact.substring(2, 4));
-                    }
-                } else {
-                    hour = Integer.parseInt(am.group(2));
-                    minute = am.group(3) != null ? Integer.parseInt(am.group(3)) : 0;
-                }
-                if (minute < 0 || minute > 59) return null;
-                if (mer != null && !mer.isEmpty()) {
-                    boolean isPm = mer.startsWith("p");
-                    if (hour < 1 || hour > 12) return null;
-                    if (hour == 12) hour = isPm ? 12 : 0;
-                    else if (isPm) hour += 12;
-                } else if (hour < 0 || hour > 23) {
-                    return null;
-                }
+                int[] hm = parseTimeGroups(am.group(1), am.group(2), am.group(3), am.group(4));
+                if (hm == null) return null;
+                int hour = hm[0], minute = hm[1];
                 JSONObject args = new JSONObject();
                 args.put("hour", hour);
                 args.put("minute", minute);
                 return new ParsedCommand(
                     "alarm.set",
                     args,
-                    String.format(Locale.US, "Alarm set for %02d:%02d.", hour, minute)
+                    "Alarm set for " + formatClock(hour, minute, is24Hour) + "."
                 );
             }
 
-            Matcher rm = REMINDER_RE.matcher(s);
+            // Contextual reminder with relative duration -> labeled timer
+            Matcher rm = REMINDER_IN_RE.matcher(s);
             if (rm.matches()) {
                 int val = Integer.parseInt(rm.group(1));
                 int sec = val * unitMultiplier(rm.group(2));
                 String text = rm.group(3).trim();
-                if (sec < 60 || sec > 604800 || text.isEmpty() || text.length() > 160) return null;
+                if (sec < 1 || sec > 604800 || text.isEmpty() || text.length() > 160) return null;
+                if (sec <= 86400) {
+                    JSONObject args = new JSONObject();
+                    args.put("seconds", sec);
+                    args.put("label", text);
+                    return new ParsedCommand(
+                        "timer.set",
+                        args,
+                        "Timer set for " + val + " " + rm.group(2) + " to " + text + "."
+                    );
+                }
                 JSONObject args = new JSONObject();
                 args.put("seconds", sec);
                 args.put("text", text);
                 return new ParsedCommand("reminder.set", args, "Reminder set: " + text);
+            }
+
+            // Contextual reminder with specific clock time -> labeled single alarm
+            Matcher rat = REMINDER_AT_RE.matcher(s);
+            if (rat.matches()) {
+                String dayWord = rat.group(1);
+                int[] hm = parseTimeGroups(rat.group(2), rat.group(3), rat.group(4), rat.group(5));
+                if (hm == null) return null;
+                int hour = hm[0], minute = hm[1];
+                String label = rat.group(6) != null ? rat.group(6).trim() : "";
+                if (label.length() > 80) label = label.substring(0, 80);
+                int dayOffset = "tomorrow".equals(dayWord) ? 1 : 0;
+                JSONObject args = new JSONObject();
+                args.put("hour", hour);
+                args.put("minute", minute);
+                args.put("dayOffset", dayOffset);
+                if (!label.isEmpty()) args.put("label", label);
+                String dayText = dayOffset == 1 ? " tomorrow" : "";
+                String confirm = label.isEmpty()
+                    ? "Reminder alarm set for " + formatClock(hour, minute, is24Hour) + dayText + "."
+                    : "Reminder alarm set for " + formatClock(hour, minute, is24Hour) + dayText + " to " + label + ".";
+                return new ParsedCommand("alarm.set", args, confirm);
+            }
+
+            // Missing-time reminder -> ask for time, NEVER guess
+            Matcher rnt = REMINDER_NO_TIME_RE.matcher(s);
+            if (rnt.matches()) {
+                String dayWord = rnt.group(1);
+                String text = rnt.group(2) != null ? rnt.group(2).trim() : "";
+                JSONObject args = new JSONObject();
+                args.put("day", dayWord);
+                if (!text.isEmpty()) args.put("label", text);
+                String prompt = text.isEmpty()
+                    ? "What time " + dayWord + " should I remind you?"
+                    : "What time " + dayWord + " should I remind you to " + text + "?";
+                return new ParsedCommand("reminder.ask_time", args, prompt);
             }
 
             Matcher fm = FLASHLIGHT_RE.matcher(s);
@@ -167,6 +229,33 @@ public class OfflineCommandParser {
             return null;
         }
         return null;
+    }
+
+    private static int[] parseTimeGroups(String compact, String hStr, String mStr, String mer) {
+        int hour;
+        int minute;
+        if (compact != null) {
+            if (compact.length() == 3) {
+                hour = Integer.parseInt(compact.substring(0, 1));
+                minute = Integer.parseInt(compact.substring(1, 3));
+            } else {
+                hour = Integer.parseInt(compact.substring(0, 2));
+                minute = Integer.parseInt(compact.substring(2, 4));
+            }
+        } else {
+            hour = Integer.parseInt(hStr);
+            minute = mStr != null ? Integer.parseInt(mStr) : 0;
+        }
+        if (minute < 0 || minute > 59) return null;
+        if (mer != null && !mer.isEmpty()) {
+            boolean isPm = mer.startsWith("p");
+            if (hour < 1 || hour > 12) return null;
+            if (hour == 12) hour = isPm ? 12 : 0;
+            else if (isPm) hour += 12;
+        } else if (hour < 0 || hour > 23) {
+            return null;
+        }
+        return new int[]{hour, minute};
     }
 
     private static int unitMultiplier(String unit) {
