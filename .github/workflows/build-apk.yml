@@ -111,37 +111,38 @@ jobs:
               with open(os.path.join(res_base, rel_path), "w", encoding="utf-8") as f:
                   f.write(textwrap.dedent(content).lstrip())
 
-          def frosted_bg(stroke_hex, glow_hex, fill_top, fill_bot):
+          def frosted_bg(stroke_hex, glow_hex, fill_top, fill_bot, frost_hex):
               return f"""
               <?xml version="1.0" encoding="utf-8"?>
               <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
                   <item>
                       <shape android:shape="rectangle">
                           <solid android:color="{glow_hex}" />
-                          <corners android:radius="36dp" />
+                          <corners android:radius="44dp" />
                       </shape>
                   </item>
                   <item android:left="2dp" android:top="2dp" android:right="2dp" android:bottom="2dp">
                       <shape android:shape="rectangle">
-                          <gradient android:angle="270" android:startColor="{fill_top}" android:endColor="{fill_bot}" />
-                          <stroke android:width="1.5dp" android:color="{stroke_hex}" />
-                          <corners android:radius="34dp" />
+                          <gradient android:angle="135" android:startColor="{fill_top}" android:endColor="{fill_bot}" />
+                          <stroke android:width="1.25dp" android:color="{stroke_hex}" />
+                          <corners android:radius="42dp" />
                       </shape>
                   </item>
-                  <item android:left="14dp" android:top="4dp" android:right="14dp" android:bottom="44dp">
+                  <item android:left="3dp" android:top="3dp" android:right="3dp" android:bottom="3dp">
                       <shape android:shape="rectangle">
-                          <gradient android:angle="270" android:startColor="#26FFFFFF" android:endColor="#00FFFFFF" />
-                          <corners android:radius="20dp" />
+                          <gradient android:angle="270" android:startColor="{frost_hex}" android:centerColor="#0EFFFFFF" android:endColor="#05FFFFFF" />
+                          <stroke android:width="0.75dp" android:color="#44FFFFFF" />
+                          <corners android:radius="40dp" />
                       </shape>
                   </item>
               </layer-list>
               """
 
-          write_res("drawable/cortana_widget_bg_idle.xml", frosted_bg("#CC4FC3F7", "#2229B6F6", "#BF10283E", "#CC071524"))
-          write_res("drawable/cortana_widget_bg_listen.xml", frosted_bg("#E600E676", "#3300E676", "#BF0A2E22", "#CC051812"))
-          write_res("drawable/cortana_widget_bg_think.xml", frosted_bg("#E6FFD54F", "#33FFB300", "#BF2D240E", "#CC191206"))
-          write_res("drawable/cortana_widget_bg_speak.xml", frosted_bg("#FF81D4FA", "#444FC3F7", "#BF11334E", "#CC081B2C"))
-          write_res("drawable/cortana_widget_bg_error.xml", frosted_bg("#E6EF5350", "#33EF5350", "#BF2F1314", "#CC19090A"))
+          write_res("drawable/cortana_widget_bg_idle.xml", frosted_bg("#AA81D4FA", "#1F29B6F6", "#5E2B5D86", "#52122A42", "#38D6EEFF"))
+          write_res("drawable/cortana_widget_bg_listen.xml", frosted_bg("#CC69F0AE", "#2E00E676", "#66155D43", "#520A2A1E", "#38C8FFE4"))
+          write_res("drawable/cortana_widget_bg_think.xml", frosted_bg("#CCFFE082", "#2EFFB300", "#66604814", "#522A1E08", "#38FFF1C4"))
+          write_res("drawable/cortana_widget_bg_speak.xml", frosted_bg("#E6B3E5FC", "#3D4FC3F7", "#6E236391", "#5A0E2D47", "#48E1F5FE"))
+          write_res("drawable/cortana_widget_bg_error.xml", frosted_bg("#CCFF8A80", "#2EEF5350", "#66612122", "#522B0D0E", "#38FFD6D6"))
 
           def ring_bg(stroke_hex, glow_hex, core_hex):
               return f"""
@@ -211,6 +212,17 @@ jobs:
           write_res("drawable/cortana_wave_think.xml", wave_bars("#FFFFD54F", [4, 5, 9, 12, 9, 5, 4, 4, 4]))
           write_res("drawable/cortana_wave_speak.xml", wave_bars("#FF81D4FA", [8, 18, 12, 24, 15, 22, 13, 19, 8]))
           write_res("drawable/cortana_wave_error.xml", wave_bars("#AAEF5350", [4, 4, 4, 4, 12, 4, 4, 4, 4]))
+          write_res("drawable/cortana_wave_listen_0.xml", wave_bars("#FF00E676", [6, 13, 22, 16, 25, 18, 22, 11, 6]))
+          write_res("drawable/cortana_wave_listen_1.xml", wave_bars("#FF69F0AE", [12, 22, 14, 24, 12, 24, 14, 20, 10]))
+          write_res("drawable/cortana_wave_listen_2.xml", wave_bars("#FF00E676", [8, 10, 24, 18, 26, 14, 20, 12, 8]))
+          write_res("drawable/cortana_wave_listen_3.xml", wave_bars("#FF69F0AE", [14, 18, 12, 22, 16, 25, 12, 18, 12]))
+          write_res("drawable/cortana_wave_think_0.xml", wave_bars("#FFFFD54F", [10, 6, 4, 4, 4, 4, 4, 6, 8]))
+          write_res("drawable/cortana_wave_think_1.xml", wave_bars("#FFFFE082", [4, 6, 10, 14, 10, 6, 4, 4, 4]))
+          write_res("drawable/cortana_wave_think_2.xml", wave_bars("#FFFFD54F", [4, 4, 4, 6, 10, 14, 10, 6, 4]))
+          write_res("drawable/cortana_wave_speak_0.xml", wave_bars("#FF81D4FA", [8, 18, 12, 24, 15, 22, 13, 19, 8]))
+          write_res("drawable/cortana_wave_speak_1.xml", wave_bars("#FFB3E5FC", [16, 10, 24, 14, 26, 14, 22, 12, 16]))
+          write_res("drawable/cortana_wave_speak_2.xml", wave_bars("#FF81D4FA", [12, 22, 16, 26, 12, 24, 18, 10, 14]))
+          write_res("drawable/cortana_wave_speak_3.xml", wave_bars("#FFFFFFFF", [10, 14, 20, 16, 22, 26, 14, 20, 10]))
 
           write_res("layout/cortana_voice_widget.xml", """
           <?xml version="1.0" encoding="utf-8"?>
@@ -401,6 +413,17 @@ jobs:
                       }
                   }
 
+                  public static void updateAllWithWave(Context context, String status, String buttonLabel, int waveResId) {
+                      AppWidgetManager mgr = AppWidgetManager.getInstance(context);
+                      int[] ids = mgr.getAppWidgetIds(new ComponentName(context, CortanaVoiceWidget.class));
+                      if (ids == null || ids.length == 0) return;
+                      RemoteViews views = buildViews(context, status, buttonLabel);
+                      views.setImageViewResource(R.id.widget_waveform, waveResId);
+                      for (int id : ids) {
+                          mgr.updateAppWidget(id, views);
+                      }
+                  }
+
                   private static RemoteViews buildViews(Context context, String status, String buttonLabel) {
                       RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.cortana_voice_widget);
                       views.setTextViewText(R.id.widget_status, status);
@@ -499,6 +522,10 @@ jobs:
                   private final AtomicBoolean recording = new AtomicBoolean(false);
                   private final AtomicBoolean busy = new AtomicBoolean(false);
                   private Thread worker;
+                  private Thread animThread;
+                  private volatile String animMode = "idle";
+                  private volatile String animStatus = "Tap to talk";
+                  private volatile String animLabel = "MIC";
                   private volatile AudioTrack activeTrack;
 
                   @Override
@@ -517,7 +544,7 @@ jobs:
                   private void handleToggle() {
                       if (recording.get()) {
                           recording.set(false);
-                          CortanaVoiceWidget.updateAll(this, "Thinking...", "...");
+                          setAnimatedState("think", "Thinking...", "...");
                           updateNotification("Sending voice note to Cortana...");
                           return;
                       }
@@ -563,7 +590,7 @@ jobs:
 
                       busy.set(true);
                       recording.set(true);
-                      CortanaVoiceWidget.updateAll(this, "Listening (tap stop)", "STOP");
+                      setAnimatedState("listen", "Listening (tap stop)", "STOP");
 
                       worker = new Thread(() -> runVoiceTurn(baseUrl, token, speak), "CortanaWidgetVoice");
                       worker.start();
@@ -580,7 +607,7 @@ jobs:
                               CortanaVoiceWidget.updateAll(this, "Mic heard silence", "MIC");
                               return;
                           }
-                          CortanaVoiceWidget.updateAll(this, "Thinking...", "...");
+                          setAnimatedState("think", "Thinking...", "...");
                           updateNotification("Waiting for Cortana...");
                           String endStatus = sendAndPlay(baseUrl, token, wav, speak);
                           CortanaVoiceWidget.updateAll(this, endStatus != null ? endStatus : "Tap to talk", "MIC");
@@ -588,7 +615,9 @@ jobs:
                           CortanaVoiceWidget.updateAll(this, "Voice failed", "RETRY");
                       } finally {
                           recording.set(false);
+                          animMode = "idle";
                           busy.set(false);
+                          if (animThread != null) animThread.interrupt();
                           stopPlayback();
                           stopForegroundAndSelf();
                       }
@@ -684,7 +713,7 @@ jobs:
                                   if (!b64.isEmpty()) {
                                       sawTurn = true;
                                       playedChunk = true;
-                                      CortanaVoiceWidget.updateAll(this, "Speaking...", "STOP");
+                                      setAnimatedState("speak", "Speaking...", "STOP");
                                       updateNotification("Cortana is speaking...");
                                       playWavBlocking(Base64.decode(b64, Base64.DEFAULT));
                                   }
@@ -692,7 +721,7 @@ jobs:
                                   String b64 = obj.optString("audioBase64", "");
                                   if (!b64.isEmpty()) {
                                       sawTurn = true;
-                                      CortanaVoiceWidget.updateAll(this, "Speaking...", "STOP");
+                                      setAnimatedState("speak", "Speaking...", "STOP");
                                       updateNotification("Cortana is speaking...");
                                       playWavBlocking(Base64.decode(b64, Base64.DEFAULT));
                                   }
@@ -758,6 +787,47 @@ jobs:
                           if (activeTrack == track) activeTrack = null;
                           try { track.release(); } catch (Exception ignored) {}
                       }
+                  }
+
+                  private void setAnimatedState(String mode, String status, String label) {
+                      animMode = mode;
+                      animStatus = status;
+                      animLabel = label;
+                      CortanaVoiceWidget.updateAll(this, status, label);
+                      if ("idle".equals(mode) || "error".equals(mode)) {
+                          return;
+                      }
+                      if (animThread != null && animThread.isAlive()) return;
+                      animThread = new Thread(() -> {
+                          int[] listenFrames = {
+                              R.drawable.cortana_wave_listen_0,
+                              R.drawable.cortana_wave_listen_1,
+                              R.drawable.cortana_wave_listen_2,
+                              R.drawable.cortana_wave_listen_3
+                          };
+                          int[] thinkFrames = {
+                              R.drawable.cortana_wave_think_0,
+                              R.drawable.cortana_wave_think_1,
+                              R.drawable.cortana_wave_think_2
+                          };
+                          int[] speakFrames = {
+                              R.drawable.cortana_wave_speak_0,
+                              R.drawable.cortana_wave_speak_1,
+                              R.drawable.cortana_wave_speak_2,
+                              R.drawable.cortana_wave_speak_3
+                          };
+                          int step = 0;
+                          while (busy.get() && !"idle".equals(animMode) && !"error".equals(animMode)) {
+                              int frame;
+                              if ("listen".equals(animMode)) frame = listenFrames[step % listenFrames.length];
+                              else if ("think".equals(animMode)) frame = thinkFrames[step % thinkFrames.length];
+                              else frame = speakFrames[step % speakFrames.length];
+                              CortanaVoiceWidget.updateAllWithWave(CortanaVoiceService.this, animStatus, animLabel, frame);
+                              step++;
+                              try { Thread.sleep(260); } catch (InterruptedException ignored) { break; }
+                          }
+                      }, "CortanaWaveAnim");
+                      animThread.start();
                   }
 
                   private void stopPlayback() {
