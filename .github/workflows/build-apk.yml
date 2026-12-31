@@ -42,24 +42,11 @@ jobs:
           set -e
           mkdir -p android/app/libs android/app/src/main/assets/kws
           python3 -m pip install --quiet sentencepiece
-          curl -fsSL -o /tmp/sherpa-releases.json https://api.github.com/repos/k2-fsa/sherpa-onnx/releases/latest
-          AAR_URL=$(python3 - << 'PYEOF'
-          import json
-          data = json.load(open("/tmp/sherpa-releases.json"))
-          for a in data.get("assets", []):
-              n = a.get("name", "")
-              if n.startswith("sherpa-onnx-") and n.endswith(".aar") and "jvm" not in n:
-                  print(a["browser_download_url"])
-                  break
-          PYEOF
-          )
-          if [ -z "$AAR_URL" ]; then
-            echo "ERROR: Could not locate sherpa-onnx Android AAR in latest release." >&2
-            exit 1
-          fi
-          echo "Downloading $AAR_URL"
-          curl -fsSL -o android/app/libs/sherpa-onnx.aar "$AAR_URL"
+          # Pin the standard Android AAR; GitHub "latest" may be a model-only release.
+          curl -fsSL --retry 3 -o android/app/libs/sherpa-onnx.aar https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-2.0.4.aar
+          echo "1a0408dd0b315e20c2f7a340476c56e5581e923f44e0dc38e9f7750640905efc  android/app/libs/sherpa-onnx.aar" | sha256sum -c -
           curl -fsSL -o /tmp/kws.tar.bz2 https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.tar.bz2
+          echo "f170013b4716e41b62b9bfd809687c207cef798ef9bc6534d524e17af9b6561a  /tmp/kws.tar.bz2" | sha256sum -c -
           rm -rf /tmp/kws_extract && mkdir -p /tmp/kws_extract
           tar -xjf /tmp/kws.tar.bz2 -C /tmp/kws_extract
           MODEL_DIR=$(find /tmp/kws_extract -maxdepth 1 -type d -name "sherpa-onnx-kws-*" | head -n 1)
@@ -83,7 +70,7 @@ jobs:
           from pathlib import Path
           g = Path("android/app/build.gradle")
           txt = g.read_text(encoding="utf-8")
-          dep = "    implementation files('libs/sherpa-onnx.aar')"
+          dep = "    implementation files('libs/sherpa-onnx.aar')\n    implementation 'org.jetbrains.kotlin:kotlin-stdlib:1.7.20'"
           if "libs/sherpa-onnx.aar" not in txt:
               marker = "dependencies {"
               idx = txt.index(marker) + len(marker)
@@ -96,6 +83,7 @@ jobs:
           set -e
           mkdir -p android/app/src/main/assets/asr
           curl -fsSL -o /tmp/whisper.tar.bz2 https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-tiny.en.tar.bz2
+          echo "2bd6cf965c8bb3e068ef9fa2191387ee63a9dfa2a4e37582a8109641c20005dd  /tmp/whisper.tar.bz2" | sha256sum -c -
           rm -rf /tmp/whisper_extract && mkdir -p /tmp/whisper_extract
           tar -xjf /tmp/whisper.tar.bz2 -C /tmp/whisper_extract
           WDIR=$(find /tmp/whisper_extract -maxdepth 1 -type d -name "sherpa-onnx-whisper-*" | head -n 1)

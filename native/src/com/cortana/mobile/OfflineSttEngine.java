@@ -41,7 +41,7 @@ public class OfflineSttEngine {
             modelConfig.setProvider("cpu");
 
             OfflineRecognizerConfig config = new OfflineRecognizerConfig();
-            config.setFeatConfig(new FeatureConfig(16000, 80));
+            config.setFeatConfig(new FeatureConfig(16000, 80, 0.0f));
             config.setModelConfig(modelConfig);
 
             recognizer = new OfflineRecognizer(context.getAssets(), config);

@@ -113,11 +113,10 @@ public class WakeWordDetector {
 
     private boolean initSpotter() {
         try {
-            OnlineTransducerModelConfig transducer = new OnlineTransducerModelConfig(
-                MODEL_DIR + "/encoder.int8.onnx",
-                MODEL_DIR + "/decoder.int8.onnx",
-                MODEL_DIR + "/joiner.int8.onnx"
-            );
+            OnlineTransducerModelConfig transducer = new OnlineTransducerModelConfig();
+            transducer.setEncoder(MODEL_DIR + "/encoder.int8.onnx");
+            transducer.setDecoder(MODEL_DIR + "/decoder.int8.onnx");
+            transducer.setJoiner(MODEL_DIR + "/joiner.int8.onnx");
             OnlineModelConfig modelConfig = new OnlineModelConfig();
             modelConfig.setTransducer(transducer);
             modelConfig.setTokens(MODEL_DIR + "/tokens.txt");
@@ -125,7 +124,7 @@ public class WakeWordDetector {
             modelConfig.setDebug(false);
             modelConfig.setProvider("cpu");
 
-            FeatureConfig featConfig = new FeatureConfig(SAMPLE_RATE, 80);
+            FeatureConfig featConfig = new FeatureConfig(SAMPLE_RATE, 80, 0.0f);
 
             KeywordSpotterConfig config = new KeywordSpotterConfig();
             config.setFeatConfig(featConfig);
