@@ -832,6 +832,19 @@ jobs:
 
                   private volatile boolean dismissedThisTurn = false;
                   private volatile boolean cancelledByUser = false;
+                  private volatile String lastAssistantReply = "";
+
+                  private static boolean looksLikeSelfEcho(String transcript, String lastReply) {
+                      if (transcript == null || lastReply == null) return false;
+                      String[] tWords = transcript.toLowerCase().replaceAll("[^a-z0-9 ]", "").trim().split("\\s+");
+                      if (tWords.length < 4) return false;
+                      String rNorm = " " + lastReply.toLowerCase().replaceAll("[^a-z0-9 ]", "").trim() + " ";
+                      int hits = 0;
+                      for (String w : tWords) {
+                          if (w.length() >= 3 && rNorm.contains(" " + w + " ")) hits++;
+                      }
+                      return hits >= Math.max(3, (int) Math.ceil(tWords.length * 0.5));
+                  }
 
                   private static boolean isDismissPhrase(String text) {
                       if (text == null) return false;
@@ -938,8 +951,13 @@ jobs:
                               updateNotification("Waiting for Cortana...");
                               String endStatus = sendAndPlay(baseUrl, token, wav, speak);
                               if (endStatus != null) {
-                                  CortanaVoiceWidget.updateAll(this, endStatus, "RETRY");
-                                  CortanaOrbWidget.updateAll(this, R.drawable.orb_error);
+                                  if (cancelledByUser || dismissedThisTurn) {
+                                      CortanaVoiceWidget.updateAll(this, "", "MIC");
+                                      CortanaOrbWidget.updateAll(this, R.drawable.orb_idle);
+                                  } else {
+                                      CortanaVoiceWidget.updateAll(this, endStatus, "RETRY");
+                                      CortanaOrbWidget.updateAll(this, R.drawable.orb_error);
+                                  }
                                   return;
                               }
                               if (!handsFree || dismissedThisTurn || cancelledByUser) {
@@ -949,8 +967,13 @@ jobs:
                               }
                           }
                       } catch (Exception e) {
-                          CortanaVoiceWidget.updateAll(this, "Voice failed", "RETRY");
-                          CortanaOrbWidget.updateAll(this, R.drawable.orb_error);
+                          if (cancelledByUser || dismissedThisTurn) {
+                              CortanaVoiceWidget.updateAll(this, "", "MIC");
+                              CortanaOrbWidget.updateAll(this, R.drawable.orb_idle);
+                          } else {
+                              CortanaVoiceWidget.updateAll(this, "Voice failed", "RETRY");
+                              CortanaOrbWidget.updateAll(this, R.drawable.orb_error);
+                          }
                       } finally {
                           recording.set(false);
                           animMode = "idle";
@@ -1056,13 +1079,15 @@ jobs:
                               String type = obj.optString("type", "");
                               if ("transcript".equals(type)) {
                                   sawTurn = true;
-                                  if (isDismissPhrase(obj.optString("text", ""))) {
+                                  String tr = obj.optString("text", "");
+                                  if (isDismissPhrase(tr) || looksLikeSelfEcho(tr, lastAssistantReply)) {
                                       dismissedThisTurn = true;
                                       conn.disconnect();
                                       return null;
                                   }
                               } else if ("assistant.complete".equals(type)) {
                                   sawTurn = true;
+                                  lastAssistantReply = obj.optString("text", "");
                               } else if ("error".equals(type) || "voice.error".equals(type)) {
                                   String msg = obj.optString("text", "").trim();
                                   lastError = msg.isEmpty() ? type : (msg.length() > 26 ? msg.substring(0, 26) : msg);
@@ -1138,8 +1163,15 @@ jobs:
 
                       activeTrack = track;
                       try {
+                          int bytesPerFrame = Math.max(2, channels * (bits / 8));
+                          int totalFrames = dataLen / bytesPerFrame;
                           track.play();
                           track.write(wav, dataOffset, dataLen);
+                          long waitDeadline = System.currentTimeMillis() + Math.max(500L, (totalFrames * 1000L / Math.max(1, rate)) + 400L);
+                          while (!cancelledByUser && System.currentTimeMillis() < waitDeadline) {
+                              if (track.getPlaybackHeadPosition() >= totalFrames) break;
+                              try { Thread.sleep(40); } catch (InterruptedException ignored) { break; }
+                          }
                           track.stop();
                       } catch (Exception ignored) {
                       } finally {
