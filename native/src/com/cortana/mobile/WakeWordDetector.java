@@ -1,0 +1,245 @@
+package com.cortana.mobile;
+
+import android.Manifest;
+import android.content.Context;
+import android.content.pm.PackageManager;
+import android.media.AudioFormat;
+import android.media.AudioManager;
+import android.media.AudioRecord;
+import android.media.MediaRecorder;
+import android.media.ToneGenerator;
+import androidx.core.content.ContextCompat;
+import com.k2fsa.sherpa.onnx.FeatureConfig;
+import com.k2fsa.sherpa.onnx.KeywordSpotter;
+import com.k2fsa.sherpa.onnx.KeywordSpotterConfig;
+import com.k2fsa.sherpa.onnx.OnlineModelConfig;
+import com.k2fsa.sherpa.onnx.OnlineStream;
+import com.k2fsa.sherpa.onnx.OnlineTransducerModelConfig;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/**
+ * Real on-device "Hey Cortana" keyword spotter powered by Sherpa-ONNX KWS
+ * (streaming GigaSpeech zipformer int8 ONNX model bundled in assets/kws/).
+ * Zero cloud microphone streaming, zero placeholder RMS detector.
+ */
+public class WakeWordDetector {
+    public interface Callback {
+        void onWakeWordDetected(String phrase);
+        void onStatusChanged(String status);
+    }
+
+    private static final int SAMPLE_RATE = 16000;
+    private static final int CHUNK_SAMPLES = 1600; // 100 ms
+    private static final long ECHO_COOLDOWN_MS = 700L;
+    private static final String MODEL_DIR = "kws";
+
+    private final Context context;
+    private final Callback callback;
+    private final AtomicBoolean running = new AtomicBoolean(false);
+    private final AtomicBoolean paused = new AtomicBoolean(false);
+    private final AtomicBoolean muted = new AtomicBoolean(false);
+    private volatile long suppressUntilMs = 0L;
+    private volatile String lastStatus = "stopped";
+    private Thread thread;
+    private KeywordSpotter spotter;
+
+    public WakeWordDetector(Context context, Callback callback) {
+        this.context = context.getApplicationContext();
+        this.callback = callback;
+    }
+
+    public boolean isRunning() {
+        return running.get();
+    }
+
+    public String getStatus() {
+        return lastStatus;
+    }
+
+    public void setMuted(boolean isMuted) {
+        muted.set(isMuted);
+        updateStatus(isMuted ? "muted" : (running.get() ? (paused.get() ? "paused" : "listening") : "stopped"));
+    }
+
+    public void setPausedForTurn(boolean isPaused) {
+        paused.set(isPaused);
+        if (!isPaused) {
+            suppressUntilMs = System.currentTimeMillis() + ECHO_COOLDOWN_MS;
+        }
+        updateStatus(muted.get() ? "muted" : (running.get() ? (isPaused ? "paused" : "listening") : "stopped"));
+    }
+
+    public void suppressAfterPlayback() {
+        suppressUntilMs = System.currentTimeMillis() + ECHO_COOLDOWN_MS;
+    }
+
+    public synchronized boolean start() {
+        if (running.get()) return true;
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO)
+                != PackageManager.PERMISSION_GRANTED) {
+            updateStatus("mic_denied");
+            return false;
+        }
+        if (spotter == null) {
+            if (!initSpotter()) {
+                updateStatus("model_unavailable");
+                return false;
+            }
+        }
+        running.set(true);
+        updateStatus(muted.get() ? "muted" : "listening");
+        thread = new Thread(this::loop, "CortanaWakeWord");
+        thread.setPriority(Thread.MIN_PRIORITY + 1);
+        thread.start();
+        return true;
+    }
+
+    public synchronized void stop() {
+        running.set(false);
+        if (thread != null) {
+            thread.interrupt();
+            thread = null;
+        }
+        updateStatus("stopped");
+    }
+
+    public synchronized void release() {
+        stop();
+        if (spotter != null) {
+            try { spotter.release(); } catch (Exception ignored) {}
+            spotter = null;
+        }
+    }
+
+    private boolean initSpotter() {
+        try {
+            OnlineTransducerModelConfig transducer = new OnlineTransducerModelConfig(
+                MODEL_DIR + "/encoder.int8.onnx",
+                MODEL_DIR + "/decoder.int8.onnx",
+                MODEL_DIR + "/joiner.int8.onnx"
+            );
+            OnlineModelConfig modelConfig = new OnlineModelConfig();
+            modelConfig.setTransducer(transducer);
+            modelConfig.setTokens(MODEL_DIR + "/tokens.txt");
+            modelConfig.setNumThreads(1);
+            modelConfig.setDebug(false);
+            modelConfig.setProvider("cpu");
+
+            FeatureConfig featConfig = new FeatureConfig(SAMPLE_RATE, 80);
+
+            KeywordSpotterConfig config = new KeywordSpotterConfig();
+            config.setFeatConfig(featConfig);
+            config.setModelConfig(modelConfig);
+            config.setMaxActivePaths(4);
+            config.setKeywordsFile(MODEL_DIR + "/keywords.txt");
+            config.setKeywordsScore(1.5f);
+            config.setKeywordsThreshold(0.25f);
+            config.setNumTrailingBlanks(2);
+
+            spotter = new KeywordSpotter(context.getAssets(), config);
+            return true;
+        } catch (Throwable t) {
+            spotter = null;
+            return false;
+        }
+    }
+
+    private void loop() {
+        int minBuf = AudioRecord.getMinBufferSize(
+            SAMPLE_RATE,
+            AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT
+        );
+        int bufSize = Math.max(minBuf, CHUNK_SAMPLES * 4);
+        AudioRecord recorder = null;
+        OnlineStream stream = null;
+        short[] pcm = new short[CHUNK_SAMPLES];
+        float[] samples = new float[CHUNK_SAMPLES];
+
+        try {
+            stream = spotter.createStream("");
+            while (running.get() && !Thread.currentThread().isInterrupted()) {
+                if (muted.get() || paused.get() || System.currentTimeMillis() < suppressUntilMs) {
+                    if (recorder != null) {
+                        try { recorder.stop(); } catch (Exception ignored) {}
+                        try { recorder.release(); } catch (Exception ignored) {}
+                        recorder = null;
+                        spotter.reset(stream);
+                    }
+                    try { Thread.sleep(150); } catch (InterruptedException e) { break; }
+                    continue;
+                }
+
+                if (recorder == null) {
+                    recorder = new AudioRecord(
+                        MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                        SAMPLE_RATE,
+                        AudioFormat.CHANNEL_IN_MONO,
+                        AudioFormat.ENCODING_PCM_16BIT,
+                        bufSize
+                    );
+                    if (recorder.getState() != AudioRecord.STATE_INITIALIZED) {
+                        recorder.release();
+                        recorder = null;
+                        updateStatus("mic_busy");
+                        try { Thread.sleep(400); } catch (InterruptedException e) { break; }
+                        continue;
+                    }
+                    recorder.startRecording();
+                    updateStatus("listening");
+                }
+
+                int read = recorder.read(pcm, 0, pcm.length);
+                if (read <= 0) {
+                    try { Thread.sleep(30); } catch (InterruptedException e) { break; }
+                    continue;
+                }
+                for (int i = 0; i < read; i++) {
+                    samples[i] = pcm[i] / 32768.0f;
+                }
+                float[] chunk = (read == samples.length) ? samples : java.util.Arrays.copyOf(samples, read);
+                stream.acceptWaveform(chunk, SAMPLE_RATE);
+                while (spotter.isReady(stream)) {
+                    spotter.decode(stream);
+                    String hit = spotter.getResult(stream).getKeyword();
+                    if (hit != null && !hit.trim().isEmpty()) {
+                        spotter.reset(stream);
+                        if (!muted.get() && !paused.get() && System.currentTimeMillis() >= suppressUntilMs) {
+                            playActivationCue();
+                            paused.set(true);
+                            suppressUntilMs = System.currentTimeMillis() + ECHO_COOLDOWN_MS;
+                            if (callback != null) callback.onWakeWordDetected(hit.trim());
+                            break;
+                        }
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            updateStatus("error");
+        } finally {
+            if (recorder != null) {
+                try { recorder.stop(); } catch (Exception ignored) {}
+                try { recorder.release(); } catch (Exception ignored) {}
+            }
+            if (stream != null) {
+                try { stream.release(); } catch (Exception ignored) {}
+            }
+        }
+    }
+
+    public static void playActivationCue() {
+        try {
+            ToneGenerator tg = new ToneGenerator(AudioManager.STREAM_NOTIFICATION, 55);
+            tg.startTone(ToneGenerator.TONE_PROP_ACK, 120);
+            new Thread(() -> {
+                try { Thread.sleep(220); } catch (InterruptedException ignored) {}
+                try { tg.release(); } catch (Exception ignored) {}
+            }, "CortanaCueRelease").start();
+        } catch (Exception ignored) {}
+    }
+
+    private void updateStatus(String s) {
+        lastStatus = s;
+        if (callback != null) callback.onStatusChanged(s);
+    }
+}

@@ -771,4 +771,128 @@
   syncWidgetPrefs();
   if (pairing) enterChat();
   else switchScreen("pair");
+
+  // --- Mobile v0.3: Protocol v1 controls, Native Alarms & "Hey Cortana" wake word ---
+  function initV03Controls() {
+    const tActions = document.getElementById("toggle-phone-actions");
+    const tLoc = document.getElementById("toggle-location-opt-in");
+    const tWake = document.getElementById("toggle-wake-word");
+    const tMute = document.getElementById("toggle-mute");
+    const dStatus = document.getElementById("meta-device-status");
+    const btnAlarmPerm = document.getElementById("btn-perm-alarm");
+    const btnDndPerm = document.getElementById("btn-perm-dnd");
+    const alarmBanner = document.getElementById("alarm-banner");
+    const alarmBannerText = document.getElementById("alarm-banner-text");
+    const btnAlarmStop = document.getElementById("btn-alarm-stop");
+    const btnAlarmSnooze = document.getElementById("btn-alarm-snooze");
+    const alarmsList = document.getElementById("alarms-list");
+
+    const wb = window.CortanaWidget;
+    function refreshDeviceUi() {
+      if (!wb || typeof wb.getDeviceStateJson !== "function") {
+        if (dStatus) dStatus.textContent = "Browser mock";
+        return;
+      }
+      try {
+        const st = JSON.parse(wb.getDeviceStateJson() || "{}");
+        if (tActions) tActions.checked = !!st.phoneActionsEnabled;
+        if (tLoc) tLoc.checked = !!st.locationOptIn;
+        if (tWake) tWake.checked = !!st.wakeWordEnabled;
+        if (tMute) tMute.checked = !!st.muted;
+        if (dStatus) {
+          if (!st.phoneActionsEnabled) dStatus.textContent = "Off";
+          else if (st.registered) dStatus.textContent = `Registered (${(st.actions || []).length} actions)`;
+          else dStatus.textContent = st.lastError ? `Pending (${st.lastError})` : "Not registered";
+        }
+        const latEl = document.getElementById("meta-latency-status");
+        if (latEl) {
+          const lm = st.lastLocalLatencyMs >= 0 ? `${st.lastLocalLatencyMs}ms` : "—";
+          const sm = st.lastServerLatencyMs >= 0 ? `${st.lastServerLatencyMs}ms` : "—";
+          const auth = st.lastExecutionAuthority && st.lastExecutionAuthority !== "none" ? ` [${st.lastExecutionAuthority}]` : "";
+          latEl.textContent = `${lm} / ${sm}${auth}`;
+        }
+      } catch (_) {}
+    }
+
+    function refreshAlarmsUi() {
+      if (!wb || typeof wb.listAlarmsJson !== "function") return;
+      try {
+        const data = JSON.parse(wb.listAlarmsJson() || "{}");
+        if (alarmBanner && alarmBannerText) {
+          if (data.ringingId) {
+            alarmBannerText.textContent = `ALARM // ${data.ringingLabel || "Cortana Alarm"}`;
+            alarmBanner.classList.remove("hidden");
+          } else {
+            alarmBanner.classList.add("hidden");
+          }
+        }
+        if (alarmsList) {
+          const active = (data.alarms || []).filter((a) => a && a.enabled);
+          alarmsList.innerHTML = "";
+          for (const a of active) {
+            const row = document.createElement("div");
+            row.className = "meta-row";
+            const label = document.createElement("span");
+            label.textContent = a.label || `${String(a.hour).padStart(2, "0")}:${String(a.minute).padStart(2, "0")}`;
+            const btn = document.createElement("button");
+            btn.className = "unsc-btn unsc-btn-sm";
+            btn.type = "button";
+            btn.textContent = "Cancel";
+            btn.addEventListener("click", () => {
+              wb.cancelAlarm(a.id);
+              refreshAlarmsUi();
+            });
+            row.appendChild(label);
+            row.appendChild(btn);
+            alarmsList.appendChild(row);
+          }
+        }
+      } catch (_) {}
+    }
+
+    if (tActions) tActions.addEventListener("change", () => {
+      if (wb && typeof wb.setPhoneActionsEnabled === "function") wb.setPhoneActionsEnabled(tActions.checked);
+      setTimeout(refreshDeviceUi, 600);
+    });
+    if (tLoc) tLoc.addEventListener("change", () => {
+      if (wb && typeof wb.setLocationOptIn === "function") wb.setLocationOptIn(tLoc.checked, "");
+      refreshDeviceUi();
+    });
+    if (tWake) tWake.addEventListener("change", () => {
+      if (wb && typeof wb.setWakeWordEnabled === "function") wb.setWakeWordEnabled(tWake.checked);
+      refreshDeviceUi();
+    });
+    if (tMute) tMute.addEventListener("change", () => {
+      if (wb && typeof wb.setMuted === "function") wb.setMuted(tMute.checked);
+      refreshDeviceUi();
+    });
+    if (btnAlarmPerm) btnAlarmPerm.addEventListener("click", () => {
+      if (wb && typeof wb.requestExactAlarmPermission === "function") wb.requestExactAlarmPermission();
+    });
+    if (btnDndPerm) btnDndPerm.addEventListener("click", () => {
+      if (wb && typeof wb.requestDndPermission === "function") wb.requestDndPermission();
+    });
+    if (btnAlarmStop) btnAlarmStop.addEventListener("click", () => {
+      if (wb && typeof wb.dismissAlarm === "function") wb.dismissAlarm();
+      refreshAlarmsUi();
+    });
+    if (btnAlarmSnooze) btnAlarmSnooze.addEventListener("click", () => {
+      if (wb && typeof wb.snoozeAlarm === "function") wb.snoozeAlarm();
+      refreshAlarmsUi();
+    });
+
+    refreshDeviceUi();
+    refreshAlarmsUi();
+    setInterval(refreshAlarmsUi, 2000);
+  }
+  initV03Controls();
+
+  function updateOfflineBanner() {
+    const ob = document.getElementById("offline-banner");
+    if (!ob) return;
+    ob.classList.toggle("hidden", navigator.onLine !== false);
+  }
+  window.addEventListener("online", updateOfflineBanner);
+  window.addEventListener("offline", updateOfflineBanner);
+  updateOfflineBanner();
 })();

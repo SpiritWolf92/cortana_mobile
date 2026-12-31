@@ -113,7 +113,14 @@ window.CORTANA_API = {
     return withMessages || { messages: objs.filter((o) => o && (o.text || o.content || o.reply)) };
   },
 
-  _extractPayload(obj, state, onDelta) {
+  newRequestId() {
+    const bytes = new Uint8Array(16);
+    if (window.crypto && window.crypto.getRandomValues) window.crypto.getRandomValues(bytes);
+    else for (let i = 0; i < 16; i++) bytes[i] = Math.floor(Math.random() * 256);
+    return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  },
+
+  _extractPayload(obj, state, onDelta, handlers = {}) {
     if (!obj || typeof obj !== "object") return;
 
     const role = String(obj.role || "").toLowerCase();
@@ -136,6 +143,7 @@ window.CORTANA_API = {
     if (obj.audioBase64) state.audioBase64 = obj.audioBase64;
     else if (obj.audio) state.audioBase64 = obj.audio;
 
+    if (type === "device_action" && obj.data && typeof handlers.onDeviceAction === "function") { handlers.onDeviceAction(obj); return; }
     if (obj.type === "audio" && obj.data && obj.data.wav && typeof handlers.onAudioChunk === "function") { handlers.onAudioChunk(obj.data.wav); }
     // 1. Streaming delta tokens
     const chunk = obj.delta ?? obj.token ?? obj.chunk ?? "";
@@ -161,7 +169,7 @@ window.CORTANA_API = {
     }
   },
 
-  async _readReplyStream(res, state, onDelta) {
+  async _readReplyStream(res, state, onDelta, handlers = {}) {
     if (res.body && typeof res.body.getReader === "function") {
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
@@ -175,7 +183,7 @@ window.CORTANA_API = {
           if (!line || line === "[DONE]") return;
         }
         try {
-          this._extractPayload(JSON.parse(line), state, onDelta);
+          this._extractPayload(JSON.parse(line), state, onDelta, handlers);
         } catch (_) {
           state.full += line;
           if (onDelta) onDelta(line, state.full);
@@ -196,34 +204,80 @@ window.CORTANA_API = {
 
     const rawText = await res.text();
     for (const obj of this._parseObjectsFromText(rawText)) {
-      this._extractPayload(obj, state, onDelta);
+      this._extractPayload(obj, state, onDelta, handlers);
     }
   },
 
-  async sendChat(baseUrl, token, text, { speak = false, onDelta, onAudioChunk } = {}) {
-    const res = await fetch(`${this.normalizeUrl(baseUrl)}${this.endpoints.chat}`, {
+  async registerDevice(baseUrl, token, { capabilities = [], permissions = [] } = {}) {
+    const res = await fetch(`${this.normalizeUrl(baseUrl)}/api/device/register`, {
       method: "POST",
       headers: this.authHeaders(token, { "Content-Type": "application/json" }),
+      body: JSON.stringify({ v: 1, capabilities, permissions })
+    });
+    if (!res.ok) throw new Error(`Register failed: HTTP ${res.status}`);
+    return await res.json();
+  },
+
+  async sendDeviceAck(baseUrl, token, deviceId, deviceKey, actionId, status) {
+    const res = await fetch(`${this.normalizeUrl(baseUrl)}/api/device/ack`, {
+      method: "POST",
+      headers: this.authHeaders(token, {
+        "Content-Type": "application/json",
+        "X-Cortana-Device": deviceId,
+        "X-Cortana-Device-Key": deviceKey
+      }),
+      body: JSON.stringify({ v: 1, id: actionId, status })
+    });
+    return res.status;
+  },
+
+  async sendDeviceContext(baseUrl, token, deviceId, deviceKey, sessionId, consent, location = null) {
+    const res = await fetch(`${this.normalizeUrl(baseUrl)}/api/device/context`, {
+      method: "POST",
+      headers: this.authHeaders(token, {
+        "Content-Type": "application/json",
+        "X-Cortana-Device": deviceId,
+        "X-Cortana-Device-Key": deviceKey
+      }),
+      body: JSON.stringify({ v: 1, sessionId, consent: !!consent, location: consent ? location : null })
+    });
+    return res.status;
+  },
+
+  async sendChat(baseUrl, token, text, { speak = false, requestId, deviceId, deviceKey, onDelta, onAudioChunk, onDeviceAction } = {}) {
+    const extra = { "Content-Type": "application/json", "X-Cortana-Request-Id": requestId || this.newRequestId() };
+    if (deviceId && deviceKey) {
+      extra["X-Cortana-Device"] = deviceId;
+      extra["X-Cortana-Device-Key"] = deviceKey;
+    }
+    const res = await fetch(`${this.normalizeUrl(baseUrl)}${this.endpoints.chat}`, {
+      method: "POST",
+      headers: this.authHeaders(token, extra),
       body: JSON.stringify({ text, source: "mobile", speak })
     });
     if (!res.ok) throw new Error(`Chat failed: HTTP ${res.status}`);
 
     const state = { full: "", reply: "", transcript: "", audioBase64: null, sentText: String(text || "") };
-    await this._readReplyStream(res, state, onDelta);
+    await this._readReplyStream(res, state, onDelta, { onAudioChunk, onDeviceAction });
     return { reply: state.full || state.reply, audioBase64: state.audioBase64 };
   },
 
-  async sendVoiceWav(baseUrl, token, wavBlob, { speak = true, onAudioChunk } = {}) {
+  async sendVoiceWav(baseUrl, token, wavBlob, { speak = true, requestId, deviceId, deviceKey, onAudioChunk, onDeviceAction } = {}) {
+    const extra = { "Content-Type": "audio/wav", "X-Cortana-Request-Id": requestId || this.newRequestId() };
+    if (deviceId && deviceKey) {
+      extra["X-Cortana-Device"] = deviceId;
+      extra["X-Cortana-Device-Key"] = deviceKey;
+    }
     const url = `${this.normalizeUrl(baseUrl)}${this.endpoints.voiceIn}?speak=${speak ? "true" : "false"}`;
     const res = await fetch(url, {
       method: "POST",
-      headers: this.authHeaders(token, { "Content-Type": "audio/wav" }),
+      headers: this.authHeaders(token, extra),
       body: wavBlob
     });
     if (!res.ok) throw new Error(`Voice failed: HTTP ${res.status}`);
 
     const state = { full: "", reply: "", transcript: "", audioBase64: null, sentText: "" };
-    await this._readReplyStream(res, state, null);
+    await this._readReplyStream(res, state, null, { onAudioChunk, onDeviceAction });
     return {
       transcript: state.transcript,
       reply: state.full || state.reply,
