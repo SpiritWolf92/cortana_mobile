@@ -1077,9 +1077,9 @@ jobs:
                           ensureChannel();
                           try {
                               if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                                  startForeground(NOTIF_ID, buildNotification("Listening for \"Hey Cortana\""), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
+                                  startForeground(NOTIF_ID, buildNotification("Listening for Hey Cortana"), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
                               } else {
-                                  startForeground(NOTIF_ID, buildNotification("Listening for \"Hey Cortana\""));
+                                  startForeground(NOTIF_ID, buildNotification("Listening for Hey Cortana"));
                               }
                           } catch (Exception ignored) {}
                           ensureWakeWordStarted();
@@ -1768,7 +1768,7 @@ jobs:
                       if (p.getBoolean(WidgetBridge.KEY_WAKE_WORD, false) && wakeWord != null) {
                           wakeWord.suppressAfterPlayback();
                           wakeWord.setPausedForTurn(false);
-                          updateNotification("Listening for \"Hey Cortana\"");
+                          updateNotification("Listening for Hey Cortana");
                           return;
                       }
                       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
