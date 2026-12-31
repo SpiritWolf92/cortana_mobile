@@ -107,82 +107,198 @@ jobs:
           for sub in ["xml", "layout", "drawable"]:
               os.makedirs(os.path.join(res_base, sub), exist_ok=True)
 
-          with open(os.path.join(res_base, "drawable/cortana_widget_bg.xml"), "w", encoding="utf-8") as f:
-              f.write(textwrap.dedent("""\
+          def write_res(rel_path, content):
+              with open(os.path.join(res_base, rel_path), "w", encoding="utf-8") as f:
+                  f.write(textwrap.dedent(content).lstrip())
+
+          def frosted_bg(stroke_hex, glow_hex, fill_top, fill_bot):
+              return f"""
               <?xml version="1.0" encoding="utf-8"?>
-              <shape xmlns:android="http://schemas.android.com/apk/res/android"
-                  android:shape="rectangle">
-                  <solid android:color="#E6061321" />
-                  <stroke android:width="2dp" android:color="#FF29B6F6" />
-                  <corners android:radius="20dp" />
-              </shape>
-              """))
+              <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+                  <item>
+                      <shape android:shape="rectangle">
+                          <solid android:color="{glow_hex}" />
+                          <corners android:radius="36dp" />
+                      </shape>
+                  </item>
+                  <item android:left="2dp" android:top="2dp" android:right="2dp" android:bottom="2dp">
+                      <shape android:shape="rectangle">
+                          <gradient android:angle="270" android:startColor="{fill_top}" android:endColor="{fill_bot}" />
+                          <stroke android:width="1.5dp" android:color="{stroke_hex}" />
+                          <corners android:radius="34dp" />
+                      </shape>
+                  </item>
+                  <item android:left="14dp" android:top="4dp" android:right="14dp" android:bottom="44dp">
+                      <shape android:shape="rectangle">
+                          <gradient android:angle="270" android:startColor="#26FFFFFF" android:endColor="#00FFFFFF" />
+                          <corners android:radius="20dp" />
+                      </shape>
+                  </item>
+              </layer-list>
+              """
 
-          with open(os.path.join(res_base, "layout/cortana_voice_widget.xml"), "w", encoding="utf-8") as f:
-              f.write(textwrap.dedent("""\
+          write_res("drawable/cortana_widget_bg_idle.xml", frosted_bg("#CC4FC3F7", "#2229B6F6", "#BF10283E", "#CC071524"))
+          write_res("drawable/cortana_widget_bg_listen.xml", frosted_bg("#E600E676", "#3300E676", "#BF0A2E22", "#CC051812"))
+          write_res("drawable/cortana_widget_bg_think.xml", frosted_bg("#E6FFD54F", "#33FFB300", "#BF2D240E", "#CC191206"))
+          write_res("drawable/cortana_widget_bg_speak.xml", frosted_bg("#FF81D4FA", "#444FC3F7", "#BF11334E", "#CC081B2C"))
+          write_res("drawable/cortana_widget_bg_error.xml", frosted_bg("#E6EF5350", "#33EF5350", "#BF2F1314", "#CC19090A"))
+
+          def ring_bg(stroke_hex, glow_hex, core_hex):
+              return f"""
               <?xml version="1.0" encoding="utf-8"?>
-              <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-                  android:id="@+id/widget_root"
-                  android:layout_width="match_parent"
-                  android:layout_height="match_parent"
-                  android:background="@drawable/cortana_widget_bg"
-                  android:gravity="center_vertical"
-                  android:orientation="horizontal"
-                  android:padding="12dp">
+              <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+                  <item>
+                      <shape android:shape="oval">
+                          <solid android:color="{glow_hex}" />
+                      </shape>
+                  </item>
+                  <item android:left="3dp" android:top="3dp" android:right="3dp" android:bottom="3dp">
+                      <shape android:shape="oval">
+                          <solid android:color="{core_hex}" />
+                          <stroke android:width="2dp" android:color="{stroke_hex}" />
+                      </shape>
+                  </item>
+              </layer-list>
+              """
 
-                  <LinearLayout
-                      android:layout_width="0dp"
-                      android:layout_height="wrap_content"
-                      android:layout_weight="1"
-                      android:orientation="vertical">
+          write_res("drawable/cortana_ring_idle.xml", ring_bg("#FF4FC3F7", "#3329B6F6", "#660A253A"))
+          write_res("drawable/cortana_ring_listen.xml", ring_bg("#FF00E676", "#4400E676", "#66083020"))
+          write_res("drawable/cortana_ring_think.xml", ring_bg("#FFFFD54F", "#44FFB300", "#66332709"))
+          write_res("drawable/cortana_ring_speak.xml", ring_bg("#FFB3E5FC", "#554FC3F7", "#66123855"))
+          write_res("drawable/cortana_ring_error.xml", ring_bg("#FFEF5350", "#44EF5350", "#66361213"))
 
-                      <TextView
-                          android:id="@+id/widget_title"
-                          android:layout_width="wrap_content"
-                          android:layout_height="wrap_content"
-                          android:text="CORTANA"
-                          android:textColor="#FF4FC3F7"
-                          android:textSize="13sp"
-                          android:textStyle="bold" />
+          def mic_icon(hex_color):
+              return f"""
+              <?xml version="1.0" encoding="utf-8"?>
+              <vector xmlns:android="http://schemas.android.com/apk/res/android"
+                  android:width="24dp"
+                  android:height="24dp"
+                  android:viewportWidth="24"
+                  android:viewportHeight="24">
+                  <path android:fillColor="{hex_color}" android:pathData="M12,14c1.66,0 3,-1.34 3,-3V5c0,-1.66 -1.34,-3 -3,-3S9,3.34 9,5v6c0,1.66 1.34,3 3,3z"/>
+                  <path android:fillColor="{hex_color}" android:pathData="M17,11c0,2.76 -2.24,5 -5,5s-5,-2.24 -5,-5H5c0,3.53 2.61,6.43 6,6.92V21h2v-3.08c3.39,-0.49 6,-3.39 6,-6.92h-2z"/>
+              </vector>
+              """
 
-                      <TextView
-                          android:id="@+id/widget_status"
-                          android:layout_width="wrap_content"
-                          android:layout_height="wrap_content"
-                          android:ellipsize="end"
-                          android:maxLines="1"
-                          android:text="Tap to talk"
-                          android:textColor="#FFE1F5FE"
-                          android:textSize="11sp" />
-                  </LinearLayout>
+          write_res("drawable/ic_cortana_mic_idle.xml", mic_icon("#FFE1F5FE"))
+          write_res("drawable/ic_cortana_mic_listen.xml", mic_icon("#FF69F0AE"))
+          write_res("drawable/ic_cortana_mic_think.xml", mic_icon("#FFFFE082"))
+          write_res("drawable/ic_cortana_mic_speak.xml", mic_icon("#FFFFFFFF"))
+          write_res("drawable/ic_cortana_mic_error.xml", mic_icon("#FFFF8A80"))
+
+          def wave_bars(color, heights):
+              rects = []
+              x = 4
+              for h in heights:
+                  top = (28 - h) / 2.0
+                  bot = top + h
+                  rects.append(f'<path android:fillColor="{color}" android:pathData="M{x},{top:.1f} L{x+2.4:.1f},{top:.1f} L{x+2.4:.1f},{bot:.1f} L{x},{bot:.1f} Z"/>')
+                  x += 5
+              joined = "\n                  ".join(rects)
+              return f"""
+              <?xml version="1.0" encoding="utf-8"?>
+              <vector xmlns:android="http://schemas.android.com/apk/res/android"
+                  android:width="52dp"
+                  android:height="28dp"
+                  android:viewportWidth="52"
+                  android:viewportHeight="28">
+                  {joined}
+              </vector>
+              """
+
+          write_res("drawable/cortana_wave_idle.xml", wave_bars("#884FC3F7", [4, 7, 11, 16, 10, 14, 8, 5, 4]))
+          write_res("drawable/cortana_wave_listen.xml", wave_bars("#FF00E676", [6, 13, 22, 16, 25, 18, 22, 11, 6]))
+          write_res("drawable/cortana_wave_think.xml", wave_bars("#FFFFD54F", [4, 5, 9, 12, 9, 5, 4, 4, 4]))
+          write_res("drawable/cortana_wave_speak.xml", wave_bars("#FF81D4FA", [8, 18, 12, 24, 15, 22, 13, 19, 8]))
+          write_res("drawable/cortana_wave_error.xml", wave_bars("#AAEF5350", [4, 4, 4, 4, 12, 4, 4, 4, 4]))
+
+          write_res("layout/cortana_voice_widget.xml", """
+          <?xml version="1.0" encoding="utf-8"?>
+          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              android:id="@+id/widget_root"
+              android:layout_width="match_parent"
+              android:layout_height="match_parent"
+              android:background="@drawable/cortana_widget_bg_idle"
+              android:gravity="center_vertical"
+              android:orientation="horizontal"
+              android:paddingLeft="14dp"
+              android:paddingTop="8dp"
+              android:paddingRight="16dp"
+              android:paddingBottom="8dp">
+
+              <FrameLayout
+                  android:id="@+id/widget_ring"
+                  android:layout_width="48dp"
+                  android:layout_height="48dp"
+                  android:background="@drawable/cortana_ring_idle">
+
+                  <ImageView
+                      android:id="@+id/widget_mic_icon"
+                      android:layout_width="24dp"
+                      android:layout_height="24dp"
+                      android:layout_gravity="center"
+                      android:contentDescription="Cortana microphone"
+                      android:src="@drawable/ic_cortana_mic_idle" />
+              </FrameLayout>
+
+              <LinearLayout
+                  android:layout_width="0dp"
+                  android:layout_height="wrap_content"
+                  android:layout_marginLeft="12dp"
+                  android:layout_marginRight="8dp"
+                  android:layout_weight="1"
+                  android:orientation="vertical">
 
                   <TextView
-                      android:id="@+id/widget_mic_label"
+                      android:id="@+id/widget_serial"
                       android:layout_width="wrap_content"
                       android:layout_height="wrap_content"
-                      android:background="#3329B6F6"
-                      android:paddingLeft="10dp"
-                      android:paddingTop="6dp"
-                      android:paddingRight="10dp"
-                      android:paddingBottom="6dp"
-                      android:text="MIC"
-                      android:textColor="#FFFFFFFF"
-                      android:textSize="11sp"
+                      android:letterSpacing="0.08"
+                      android:text="CTN 2198-5"
+                      android:textColor="#AA81D4FA"
+                      android:textSize="9sp"
                       android:textStyle="bold" />
-              </LinearLayout>
-              """))
 
-          with open(os.path.join(res_base, "xml/cortana_voice_widget_info.xml"), "w", encoding="utf-8") as f:
-              f.write(textwrap.dedent("""\
-              <?xml version="1.0" encoding="utf-8"?>
-              <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
-                  android:initialLayout="@layout/cortana_voice_widget"
-                  android:minWidth="140dp"
-                  android:minHeight="48dp"
-                  android:resizeMode="horizontal|vertical"
-                  android:updatePeriodMillis="0"
-                  android:widgetCategory="home_screen" />
-              """))
+                  <TextView
+                      android:id="@+id/widget_title"
+                      android:layout_width="wrap_content"
+                      android:layout_height="wrap_content"
+                      android:letterSpacing="0.06"
+                      android:text="CORTANA"
+                      android:textColor="#FFFFFFFF"
+                      android:textSize="14sp"
+                      android:textStyle="bold" />
+
+                  <TextView
+                      android:id="@+id/widget_status"
+                      android:layout_width="wrap_content"
+                      android:layout_height="wrap_content"
+                      android:ellipsize="end"
+                      android:maxLines="1"
+                      android:text="Tap to talk"
+                      android:textColor="#CCE1F5FE"
+                      android:textSize="11sp" />
+              </LinearLayout>
+
+              <ImageView
+                  android:id="@+id/widget_waveform"
+                  android:layout_width="52dp"
+                  android:layout_height="28dp"
+                  android:contentDescription="Voice state waveform"
+                  android:src="@drawable/cortana_wave_idle" />
+          </LinearLayout>
+          """)
+
+          write_res("xml/cortana_voice_widget_info.xml", """
+          <?xml version="1.0" encoding="utf-8"?>
+          <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+              android:initialLayout="@layout/cortana_voice_widget"
+              android:minWidth="240dp"
+              android:minHeight="62dp"
+              android:resizeMode="horizontal|vertical"
+              android:updatePeriodMillis="0"
+              android:widgetCategory="home_screen" />
+          """)
 
           pkg_dir = "android/app/src/main/java/com/cortana/mobile"
           os.makedirs(pkg_dir, exist_ok=True)
@@ -288,7 +404,39 @@ jobs:
                   private static RemoteViews buildViews(Context context, String status, String buttonLabel) {
                       RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.cortana_voice_widget);
                       views.setTextViewText(R.id.widget_status, status);
-                      views.setTextViewText(R.id.widget_mic_label, buttonLabel);
+
+                      int bg = R.drawable.cortana_widget_bg_idle;
+                      int ring = R.drawable.cortana_ring_idle;
+                      int mic = R.drawable.ic_cortana_mic_idle;
+                      int wave = R.drawable.cortana_wave_idle;
+                      String lower = status == null ? "" : status.toLowerCase();
+
+                      if ("STOP".equals(buttonLabel) && lower.contains("listen")) {
+                          bg = R.drawable.cortana_widget_bg_listen;
+                          ring = R.drawable.cortana_ring_listen;
+                          mic = R.drawable.ic_cortana_mic_listen;
+                          wave = R.drawable.cortana_wave_listen;
+                      } else if (lower.contains("think") || lower.contains("wait")) {
+                          bg = R.drawable.cortana_widget_bg_think;
+                          ring = R.drawable.cortana_ring_think;
+                          mic = R.drawable.ic_cortana_mic_think;
+                          wave = R.drawable.cortana_wave_think;
+                      } else if (lower.contains("speak")) {
+                          bg = R.drawable.cortana_widget_bg_speak;
+                          ring = R.drawable.cortana_ring_speak;
+                          mic = R.drawable.ic_cortana_mic_speak;
+                          wave = R.drawable.cortana_wave_speak;
+                      } else if ("RETRY".equals(buttonLabel) || lower.contains("fail") || lower.contains("silence") || lower.contains("unavail") || lower.contains("error")) {
+                          bg = R.drawable.cortana_widget_bg_error;
+                          ring = R.drawable.cortana_ring_error;
+                          mic = R.drawable.ic_cortana_mic_error;
+                          wave = R.drawable.cortana_wave_error;
+                      }
+
+                      views.setInt(R.id.widget_root, "setBackgroundResource", bg);
+                      views.setInt(R.id.widget_ring, "setBackgroundResource", ring);
+                      views.setImageViewResource(R.id.widget_mic_icon, mic);
+                      views.setImageViewResource(R.id.widget_waveform, wave);
 
                       Intent tapIntent = new Intent(context, CortanaVoiceWidget.class);
                       tapIntent.setAction("com.cortana.mobile.ACTION_WIDGET_TAP");
