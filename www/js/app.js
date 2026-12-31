@@ -35,6 +35,7 @@
     btnCloseChats: $("btn-close-chats"),
     btnNewChat: $("btn-new-chat"),
     chatsList: $("chats-list"),
+    chatsError: $("chats-error"),
     metaUrl: $("meta-url"),
     metaToken: $("meta-token"),
     metaVersion: $("meta-version"),
@@ -61,6 +62,7 @@
   let streamingNode = null;
   let sending = false;
   let syncingHistory = false;
+  let historySyncFinished = Promise.resolve();
 
   let audioQueue = [];
   let audioQueuePlaying = false;
@@ -326,10 +328,13 @@
   }
 
   async function syncHistory({ silent = true, force = false } = {}) {
+    if (force && syncingHistory) await historySyncFinished;
     if (!pairing || sending || activeRecorder || syncingHistory) return false;
     const now = Date.now();
     if (!force && now - lastHistorySyncAt < 2000) return false;
     syncingHistory = true;
+    let finishHistorySync;
+    historySyncFinished = new Promise(resolve => { finishHistorySync = resolve; });
     if (el.btnRefresh) {
       el.btnRefresh.disabled = true;
       el.btnRefresh.textContent = "Syncing…";
@@ -347,6 +352,7 @@
       return false;
     } finally {
       syncingHistory = false;
+      finishHistorySync();
       if (el.btnRefresh) {
         el.btnRefresh.disabled = false;
         el.btnRefresh.textContent = "Refresh";
@@ -667,9 +673,31 @@
     switchScreen("pair");
   });
 
+  let chatMutationPending = false;
+  async function mutateChat(action) {
+    if (chatMutationPending) return;
+    if (sending || activeRecorder) {
+      showChatsError("Cortana is busy. Try again after her response.");
+      return;
+    }
+    chatMutationPending = true;
+    showChatsError("");
+    try {
+      await action();
+    } finally {
+      chatMutationPending = false;
+    }
+  }
+
+  function showChatsError(message) {
+    el.chatsError.textContent = message || "";
+    el.chatsError.classList.toggle("hidden", !message);
+  }
+
   async function openChatsDrawer() {
     if (!pairing || !el.chatsBackdrop) return;
     el.chatsBackdrop.classList.remove("hidden");
+    showChatsError("");
     el.chatsList.innerHTML = '<div class="chats-empty">Loading conversations…</div>';
     try {
       const data = await api.fetchSessions(pairing.url, pairing.token);
@@ -700,43 +728,44 @@
           meta.textContent = parts.join(" · ");
           btn.appendChild(meta);
         }
-        btn.addEventListener("click", async () => {
+        btn.addEventListener("click", () => mutateChat(async () => {
           try {
             const res = await api.selectSession(pairing.url, pairing.token, s.id);
             if (res && res.unsupported) {
-              showToast("Update PC Cortana to switch chats.");
+              showChatsError("Conversation unavailable. Close and reopen Chats to refresh.");
               return;
             }
             el.chatsBackdrop.classList.add("hidden");
             await syncHistory({ silent: false, force: true });
           } catch (err) {
-            showToast(`Switch failed: ${err.message}`);
+            showChatsError(err.message === "HTTP 409" ? "Cortana is busy. Try again after her response." : `Switch failed: ${err.message}`);
           }
-        });
+        }));
         el.chatsList.appendChild(btn);
       }
     } catch (err) {
-      el.chatsList.innerHTML = `<div class="chats-empty">Failed to load: ${err.message}</div>`;
+      el.chatsList.textContent = "";
+      showChatsError(`Failed to load: ${err.message}`);
     }
   }
 
   if (el.btnChats) el.btnChats.addEventListener("click", openChatsDrawer);
   if (el.btnCloseChats) el.btnCloseChats.addEventListener("click", () => el.chatsBackdrop.classList.add("hidden"));
   if (el.btnNewChat) {
-    el.btnNewChat.addEventListener("click", async () => {
+    el.btnNewChat.addEventListener("click", () => mutateChat(async () => {
       if (!pairing) return;
       try {
         const res = await api.newSession(pairing.url, pairing.token);
         if (res && res.unsupported) {
-          showToast("Update PC Cortana to start new chats.");
+          showChatsError("Update PC Cortana to start new chats.");
           return;
         }
         el.chatsBackdrop.classList.add("hidden");
         await syncHistory({ silent: false, force: true });
       } catch (err) {
-        showToast(`New chat failed: ${err.message}`);
+        showChatsError(err.message === "HTTP 409" ? "Cortana is busy. Try again after her response." : `New chat failed: ${err.message}`);
       }
-    });
+    }));
   }
 
   syncWidgetPrefs();
