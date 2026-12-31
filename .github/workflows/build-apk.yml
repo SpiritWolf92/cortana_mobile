@@ -772,12 +772,16 @@ jobs:
                   private void handleToggle() {
                       if (recording.get()) {
                           recording.set(false);
-                          setAnimatedState("think", "Thinking...", "...");
-                          updateNotification("Sending voice note to Cortana...");
+                          animMode = "idle";
+                          if (animThread != null) animThread.interrupt();
+                          CortanaVoiceWidget.updateAll(this, "", "MIC");
+                          CortanaOrbWidget.updateAll(this, R.drawable.orb_idle);
                           return;
                       }
                       if (busy.get()) {
                           cancelledByUser = true;
+                          animMode = "idle";
+                          if (animThread != null) animThread.interrupt();
                           stopPlayback();
                           CortanaVoiceWidget.updateAll(this, "", "MIC");
                           CortanaOrbWidget.updateAll(this, R.drawable.orb_idle);

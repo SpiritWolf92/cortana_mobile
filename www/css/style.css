@@ -445,3 +445,38 @@ html, body {
   align-items: center;
   gap: 6px;
 }
+
+.chats-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 50vh;
+  overflow-y: auto;
+}
+.chat-item {
+  width: 100%;
+  text-align: left;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(79, 195, 247, 0.28);
+  background: rgba(8, 25, 42, 0.72);
+  color: #e1f5fe;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+.chat-item.active {
+  border-color: #4fc3f7;
+  background: rgba(41, 182, 246, 0.2);
+}
+.chat-item-meta {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.72rem;
+  color: rgba(179, 229, 252, 0.7);
+}
+.chats-empty {
+  padding: 14px 8px;
+  text-align: center;
+  color: rgba(179, 229, 252, 0.75);
+  font-size: 0.85rem;
+}

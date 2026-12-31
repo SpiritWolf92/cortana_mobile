@@ -69,6 +69,37 @@ window.CORTANA_API = {
     return this._readJsonFlexible(res);
   },
 
+  async fetchSessions(baseUrl, token) {
+    const res = await fetch(`${this.normalizeUrl(baseUrl)}/api/sessions`, {
+      headers: this.authHeaders(token)
+    });
+    if (res.status === 404) return { unsupported: true, sessions: [] };
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await res.json();
+  },
+
+  async selectSession(baseUrl, token, id) {
+    const res = await fetch(`${this.normalizeUrl(baseUrl)}/api/sessions/select`, {
+      method: "POST",
+      headers: this.authHeaders(token, { "Content-Type": "application/json" }),
+      body: JSON.stringify({ id })
+    });
+    if (res.status === 404) return { unsupported: true };
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await res.json();
+  },
+
+  async newSession(baseUrl, token) {
+    const res = await fetch(`${this.normalizeUrl(baseUrl)}/api/sessions/new`, {
+      method: "POST",
+      headers: this.authHeaders(token, { "Content-Type": "application/json" }),
+      body: JSON.stringify({})
+    });
+    if (res.status === 404) return { unsupported: true };
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await res.json();
+  },
+
   async fetchHistory(baseUrl, token) {
     const res = await fetch(`${this.normalizeUrl(baseUrl)}${this.endpoints.history}`, {
       headers: this.authHeaders(token)

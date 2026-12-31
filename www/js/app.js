@@ -30,6 +30,11 @@
     btnOpenSettings: $("btn-open-settings"),
     settingsBackdrop: $("settings-backdrop"),
     btnCloseSettings: $("btn-close-settings"),
+    btnChats: $("btn-chats"),
+    chatsBackdrop: $("chats-backdrop"),
+    btnCloseChats: $("btn-close-chats"),
+    btnNewChat: $("btn-new-chat"),
+    chatsList: $("chats-list"),
     metaUrl: $("meta-url"),
     metaToken: $("meta-token"),
     metaVersion: $("meta-version"),
@@ -661,6 +666,78 @@
     setError("");
     switchScreen("pair");
   });
+
+  async function openChatsDrawer() {
+    if (!pairing || !el.chatsBackdrop) return;
+    el.chatsBackdrop.classList.remove("hidden");
+    el.chatsList.innerHTML = '<div class="chats-empty">Loading conversations…</div>';
+    try {
+      const data = await api.fetchSessions(pairing.url, pairing.token);
+      if (data && data.unsupported) {
+        el.chatsList.innerHTML = '<div class="chats-empty">Update PC Cortana to enable conversation switching.</div>';
+        return;
+      }
+      const sessions = Array.isArray(data) ? data : (data.sessions || []);
+      const activeId = data && data.activeId ? data.activeId : "";
+      if (sessions.length === 0) {
+        el.chatsList.innerHTML = '<div class="chats-empty">No saved conversations yet.</div>';
+        return;
+      }
+      el.chatsList.innerHTML = "";
+      for (const s of sessions) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "chat-item" + (s.id === activeId ? " active" : "");
+        const title = document.createElement("span");
+        title.textContent = s.title || s.id || "Conversation";
+        btn.appendChild(title);
+        if (s.updatedAt || s.messageCount !== undefined) {
+          const meta = document.createElement("span");
+          meta.className = "chat-item-meta";
+          const parts = [];
+          if (s.messageCount !== undefined) parts.push(`${s.messageCount} msgs`);
+          if (s.updatedAt) parts.push(String(s.updatedAt).slice(0, 16).replace("T", " "));
+          meta.textContent = parts.join(" · ");
+          btn.appendChild(meta);
+        }
+        btn.addEventListener("click", async () => {
+          try {
+            const res = await api.selectSession(pairing.url, pairing.token, s.id);
+            if (res && res.unsupported) {
+              showToast("Update PC Cortana to switch chats.");
+              return;
+            }
+            el.chatsBackdrop.classList.add("hidden");
+            await syncHistory({ silent: false, force: true });
+          } catch (err) {
+            showToast(`Switch failed: ${err.message}`);
+          }
+        });
+        el.chatsList.appendChild(btn);
+      }
+    } catch (err) {
+      el.chatsList.innerHTML = `<div class="chats-empty">Failed to load: ${err.message}</div>`;
+    }
+  }
+
+  if (el.btnChats) el.btnChats.addEventListener("click", openChatsDrawer);
+  if (el.btnCloseChats) el.btnCloseChats.addEventListener("click", () => el.chatsBackdrop.classList.add("hidden"));
+  if (el.btnNewChat) {
+    el.btnNewChat.addEventListener("click", async () => {
+      if (!pairing) return;
+      try {
+        const res = await api.newSession(pairing.url, pairing.token);
+        if (res && res.unsupported) {
+          showToast("Update PC Cortana to start new chats.");
+          return;
+        }
+        el.chatsBackdrop.classList.add("hidden");
+        await syncHistory({ silent: false, force: true });
+      } catch (err) {
+        showToast(`New chat failed: ${err.message}`);
+      }
+    });
+  }
 
   syncWidgetPrefs();
   if (pairing) enterChat();
