@@ -84,6 +84,8 @@ jobs:
                   intent_filter = ET.SubElement(receiver, "intent-filter")
                   action = ET.SubElement(intent_filter, "action")
                   action.set(f"{ns}name", "android.appwidget.action.APPWIDGET_UPDATE")
+                  action_tap = ET.SubElement(intent_filter, "action")
+                  action_tap.set(f"{ns}name", "com.cortana.mobile.ACTION_WIDGET_TAP")
                   meta = ET.SubElement(receiver, "meta-data")
                   meta.set(f"{ns}name", "android.appwidget.provider")
                   meta.set(f"{ns}resource", "@xml/cortana_voice_widget_info")
@@ -233,6 +235,39 @@ jobs:
               import android.widget.RemoteViews;
 
               public class CortanaVoiceWidget extends AppWidgetProvider {
+                  private static final String ACTION_TAP = "com.cortana.mobile.ACTION_WIDGET_TAP";
+
+                  @Override
+                  public void onReceive(Context context, Intent intent) {
+                      super.onReceive(context, intent);
+                      if (intent == null || !ACTION_TAP.equals(intent.getAction())) return;
+
+                      android.content.SharedPreferences prefs = context.getSharedPreferences(WidgetBridge.PREFS_NAME, Context.MODE_PRIVATE);
+                      String baseUrl = prefs.getString(WidgetBridge.KEY_URL, "");
+                      String token = prefs.getString(WidgetBridge.KEY_TOKEN, "");
+                      if (baseUrl.isEmpty() || token.isEmpty()) {
+                          updateAll(context, "Open app to pair", "PAIR");
+                          return;
+                      }
+                      if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO)
+                              != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                          updateAll(context, "Allow mic in app", "MIC");
+                          return;
+                      }
+
+                      Intent svcIntent = new Intent(context, CortanaVoiceService.class);
+                      svcIntent.setAction(CortanaVoiceService.ACTION_TOGGLE);
+                      try {
+                          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                              context.startForegroundService(svcIntent);
+                          } else {
+                              context.startService(svcIntent);
+                          }
+                      } catch (Exception e) {
+                          updateAll(context, "Open app once", "RETRY");
+                      }
+                  }
+
                   @Override
                   public void onUpdate(Context context, AppWidgetManager appWidgetManager, int[] appWidgetIds) {
                       for (int id : appWidgetIds) {
@@ -255,20 +290,14 @@ jobs:
                       views.setTextViewText(R.id.widget_status, status);
                       views.setTextViewText(R.id.widget_mic_label, buttonLabel);
 
-                      Intent toggleIntent = new Intent(context, CortanaVoiceService.class);
-                      toggleIntent.setAction(CortanaVoiceService.ACTION_TOGGLE);
+                      Intent tapIntent = new Intent(context, CortanaVoiceWidget.class);
+                      tapIntent.setAction("com.cortana.mobile.ACTION_WIDGET_TAP");
 
                       int flags = PendingIntent.FLAG_UPDATE_CURRENT;
                       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                           flags |= PendingIntent.FLAG_IMMUTABLE;
                       }
-
-                      PendingIntent pi;
-                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                          pi = PendingIntent.getForegroundService(context, 100, toggleIntent, flags);
-                      } else {
-                          pi = PendingIntent.getService(context, 100, toggleIntent, flags);
-                      }
+                      PendingIntent pi = PendingIntent.getBroadcast(context, 100, tapIntent, flags);
                       views.setOnClickPendingIntent(R.id.widget_root, pi);
                       return views;
                   }
@@ -356,24 +385,32 @@ jobs:
                       String token = prefs.getString(WidgetBridge.KEY_TOKEN, "");
                       boolean speak = prefs.getBoolean(WidgetBridge.KEY_SPEAK, true);
 
+                      ensureChannel();
+                      Notification notif = buildNotification("Cortana Voice");
+                      try {
+                          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                                  && ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+                                  == PackageManager.PERMISSION_GRANTED) {
+                              startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
+                          } else {
+                              startForeground(NOTIF_ID, notif);
+                          }
+                      } catch (Exception e) {
+                          CortanaVoiceWidget.updateAll(this, "Open app once", "RETRY");
+                          stopSelf();
+                          return;
+                      }
+
                       if (baseUrl.isEmpty() || token.isEmpty()) {
                           CortanaVoiceWidget.updateAll(this, "Open app to pair", "PAIR");
-                          stopSelf();
+                          stopForegroundAndSelf();
                           return;
                       }
                       if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
                               != PackageManager.PERMISSION_GRANTED) {
                           CortanaVoiceWidget.updateAll(this, "Allow mic in app", "MIC");
-                          stopSelf();
+                          stopForegroundAndSelf();
                           return;
-                      }
-
-                      ensureChannel();
-                      Notification notif = buildNotification("Listening...");
-                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                          startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
-                      } else {
-                          startForeground(NOTIF_ID, notif);
                       }
 
                       busy.set(true);

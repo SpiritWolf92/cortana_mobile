@@ -55,6 +55,48 @@
   let streamingNode = null;
   let sending = false;
   let syncingHistory = false;
+
+  let audioQueue = [];
+  let audioQueuePlaying = false;
+  let audioChunksReceivedForTurn = false;
+
+  function resetAudioQueue() {
+    audioQueue = [];
+    audioQueuePlaying = false;
+    audioChunksReceivedForTurn = false;
+    if (currentAudio) {
+      try { currentAudio.pause(); } catch (_) {}
+      currentAudio = null;
+    }
+  }
+
+  function enqueueAudioWav(base64Wav) {
+    if (!base64Wav) return;
+    audioChunksReceivedForTurn = true;
+    audioQueue.push(base64Wav);
+    if (!audioQueuePlaying) drainAudioQueue();
+  }
+
+  function drainAudioQueue() {
+    if (audioQueue.length === 0) {
+      audioQueuePlaying = false;
+      currentAudio = null;
+      return;
+    }
+    audioQueuePlaying = true;
+    const nextB64 = audioQueue.shift();
+    try {
+      const a = new Audio(`data:audio/wav;base64,${nextB64}`);
+      currentAudio = a;
+      a.onended = () => drainAudioQueue();
+      a.onerror = () => drainAudioQueue();
+      const p = a.play();
+      if (p && typeof p.catch === "function") p.catch(() => drainAudioQueue());
+    } catch (_) {
+      drainAudioQueue();
+    }
+  }
+
   let lastHistorySyncAt = 0;
 
   function loadPairing() {
@@ -307,6 +349,7 @@
   }
 
   async function enterChat() {
+    syncWidgetPrefs();
     if (!pairing) return switchScreen("pair");
     switchScreen("chat");
     updateSettingsMeta();
@@ -609,6 +652,7 @@
     switchScreen("pair");
   });
 
+  syncWidgetPrefs();
   if (pairing) enterChat();
   else switchScreen("pair");
 })();

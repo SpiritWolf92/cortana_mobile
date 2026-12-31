@@ -1,7 +1,7 @@
 // Built-in GitHub Releases update checker for Cortana Mobile Companion.
 // Bump APP_VERSION right before tagging a new release (e.g. git tag v0.2.0 && git push --tags).
 (function () {
-  const APP_VERSION = "0.1.6";
+  const APP_VERSION = "0.1.7";
   const GITHUB_REPO = "SpiritWolf92/cortana_mobile";
   const RELEASES_API = `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`;
   const DISMISS_KEY = "cortana_update_dismissed_tag";

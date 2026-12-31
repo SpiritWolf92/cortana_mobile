@@ -105,6 +105,7 @@ window.CORTANA_API = {
     if (obj.audioBase64) state.audioBase64 = obj.audioBase64;
     else if (obj.audio) state.audioBase64 = obj.audio;
 
+    if (obj.type === "audio" && obj.data && obj.data.wav && typeof handlers.onAudioChunk === "function") { handlers.onAudioChunk(obj.data.wav); }
     // 1. Streaming delta tokens
     const chunk = obj.delta ?? obj.token ?? obj.chunk ?? "";
     if (typeof chunk === "string" && chunk) {
@@ -168,7 +169,7 @@ window.CORTANA_API = {
     }
   },
 
-  async sendChat(baseUrl, token, text, { speak = false, onDelta } = {}) {
+  async sendChat(baseUrl, token, text, { speak = false, onDelta, onAudioChunk } = {}) {
     const res = await fetch(`${this.normalizeUrl(baseUrl)}${this.endpoints.chat}`, {
       method: "POST",
       headers: this.authHeaders(token, { "Content-Type": "application/json" }),
@@ -181,7 +182,7 @@ window.CORTANA_API = {
     return { reply: state.full || state.reply, audioBase64: state.audioBase64 };
   },
 
-  async sendVoiceWav(baseUrl, token, wavBlob, { speak = true } = {}) {
+  async sendVoiceWav(baseUrl, token, wavBlob, { speak = true, onAudioChunk } = {}) {
     const url = `${this.normalizeUrl(baseUrl)}${this.endpoints.voiceIn}?speak=${speak ? "true" : "false"}`;
     const res = await fetch(url, {
       method: "POST",
