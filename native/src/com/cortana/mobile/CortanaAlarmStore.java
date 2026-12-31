@@ -8,231 +8,188 @@ import android.content.SharedPreferences;
 import android.os.Build;
 import java.util.Calendar;
 import java.util.Locale;
+import java.util.TimeZone;
 import java.util.UUID;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-/**
- * Native Cortana alarm store & scheduler backed by AlarmManager.setAlarmClock().
- * Persists across app restarts and device reboots (restored by BootRestoreReceiver).
- */
+/** One native scheduler; persisted alarms retain their ids, recurrence and settings. */
 public class CortanaAlarmStore {
-    public static final String PREFS = "cortana_native_alarms";
-    private static final String KEY_ALARMS = "alarms_json";
-    private static final String KEY_RINGING_ID = "ringing_alarm_id";
-    private static final String KEY_RINGING_LABEL = "ringing_alarm_label";
+    public static final String PREFS="cortana_native_alarms";
+    private static final String KEY_ALARMS="alarms_json";
+    private static final String KEY_RINGING_ID="ringing_alarm_id";
+    private static final String KEY_RINGING_LABEL="ringing_alarm_label";
+    public static final String EXTRA_ALARM_ID="cortana_alarm_id";
+    public static final String EXTRA_ALARM_LABEL="cortana_alarm_label";
+    public static final String EXTRA_TRIGGER="cortana_alarm_trigger";
 
-    public static final String EXTRA_ALARM_ID = "cortana_alarm_id";
-    public static final String EXTRA_ALARM_LABEL = "cortana_alarm_label";
-
-    public static boolean canScheduleExact(Context context) {
-        AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
-        if (am == null) return false;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            return am.canScheduleExactAlarms();
-        }
-        return true;
+    private static SharedPreferences prefs(Context c) { return c.getSharedPreferences(PREFS,Context.MODE_PRIVATE); }
+    private static AlarmManager manager(Context c) { return (AlarmManager)c.getSystemService(Context.ALARM_SERVICE); }
+    public static boolean canScheduleExact(Context c) {
+        AlarmManager m=manager(c);
+        return m!=null && (Build.VERSION.SDK_INT<Build.VERSION_CODES.S || m.canScheduleExactAlarms());
     }
-
-    /**
-     * Schedules a native alarm for hour (0-23) and minute (0-59) local device time.
-     * Returns status string: "succeeded", "denied", or "failed".
-     */
-    public static String scheduleDailyOrNext(Context context, int hour, int minute, String label) {
-        if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return "failed";
-        if (!canScheduleExact(context)) return "denied";
-
-        AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
-        if (am == null) return "failed";
-
-        Calendar cal = Calendar.getInstance();
-        cal.set(Calendar.HOUR_OF_DAY, hour);
-        cal.set(Calendar.MINUTE, minute);
-        cal.set(Calendar.SECOND, 0);
-        cal.set(Calendar.MILLISECOND, 0);
-        if (cal.getTimeInMillis() <= System.currentTimeMillis() + 1000L) {
-            cal.add(Calendar.DAY_OF_YEAR, 1);
-        }
-        long triggerAtMs = cal.getTimeInMillis();
-        String id = UUID.randomUUID().toString().replace("-", "").substring(0, 12);
-        String cleanLabel = (label == null || label.trim().isEmpty())
-            ? String.format(Locale.US, "Cortana Alarm %02d:%02d", hour, minute)
-            : label.trim();
-
-        boolean scheduled = applyAlarmClock(context, am, id, cleanLabel, triggerAtMs);
-        if (!scheduled) return "failed";
-
+    private static JSONArray load(Context c) {
+        try { return new JSONArray(prefs(c).getString(KEY_ALARMS,"[]")); } catch(Exception e){ return new JSONArray(); }
+    }
+    private static boolean save(Context c,JSONArray a){ return prefs(c).edit().putString(KEY_ALARMS,a.toString()).commit(); }
+    private static int index(JSONArray a,String id){ for(int i=0;i<a.length();i++){ JSONObject o=a.optJSONObject(i); if(o!=null && id.equals(o.optString("id")))return i;}return -1; }
+    private static JSONObject find(Context c,String id){ JSONArray a=load(c);int i=index(a,id);return i<0?null:a.optJSONObject(i); }
+    public static synchronized JSONObject settings(Context c,String id){ JSONObject o=find(c,id);return o==null?new JSONObject():o; }
+    private static String newId(){return UUID.randomUUID().toString().replace("-","").substring(0,16);}
+    private static long next(JSONObject o,long after){
+        int[] times=new int[7]; JSONArray a=o.optJSONArray("dayMinutes");
+        for(int i=0;i<7;i++)times[i]=a==null?-1:a.optInt(i,-1);
+        return AlarmSchedule.next(after,TimeZone.getDefault(),o.optInt("hour",-1),o.optInt("minute",-1),
+            o.optInt("repeatMask",0),times,o.optLong("skipAtMs",0));
+    }
+    private static void cancelPending(Context c,String id){
+        AlarmManager m=manager(c);if(m==null)return;
+        PendingIntent p=pending(c,id,"",0,PendingIntent.FLAG_NO_CREATE);
+        if(p!=null){m.cancel(p);p.cancel();}
+    }
+    private static boolean schedule(Context c,JSONObject o){
+        if(!canScheduleExact(c))return false;
         try {
-            JSONArray alarms = loadAlarms(context);
-            JSONObject obj = new JSONObject();
-            obj.put("id", id);
-            obj.put("hour", hour);
-            obj.put("minute", minute);
-            obj.put("triggerAtMs", triggerAtMs);
-            obj.put("label", cleanLabel);
-            obj.put("enabled", true);
-            alarms.put(obj);
-            saveAlarms(context, alarms);
-
-            // Verify the PendingIntent actually exists and AlarmManager reports a scheduled clock.
-            PendingIntent check = buildAlarmPendingIntent(context, id, cleanLabel, PendingIntent.FLAG_NO_CREATE);
-            if (check == null) return "failed";
-            if (am.getNextAlarmClock() == null) return "failed";
-            return "succeeded";
-        } catch (Exception e) {
-            return "failed";
-        }
+            String id=o.getString("id");long t=o.getLong("triggerAtMs");
+            if(t<=System.currentTimeMillis())return false;
+            PendingIntent fire=pending(c,id,o.optString("label","Cortana Alarm"),t,PendingIntent.FLAG_UPDATE_CURRENT);
+            Intent show=new Intent(c,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            PendingIntent ui=PendingIntent.getActivity(c,id.hashCode()&0x7fffffff,show,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
+            manager(c).setAlarmClock(new AlarmManager.AlarmClockInfo(t,ui),fire);
+            return pending(c,id,"",0,PendingIntent.FLAG_NO_CREATE)!=null;
+        }catch(Exception e){return false;}
     }
-
-    public static boolean snooze(Context context, String oldId, String label, int minutes) {
-        if (!canScheduleExact(context)) return false;
-        AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
-        if (am == null) return false;
-        long triggerAtMs = System.currentTimeMillis() + Math.max(1, minutes) * 60_000L;
-        String id = "snz_" + UUID.randomUUID().toString().replace("-", "").substring(0, 8);
-        String cleanLabel = (label == null || label.trim().isEmpty()) ? "Cortana Snooze" : label.trim();
-        if (!applyAlarmClock(context, am, id, cleanLabel, triggerAtMs)) return false;
+    private static PendingIntent pending(Context c,String id,String label,long time,int flags){
+        Intent i=new Intent(c,AlarmReceiver.class).setAction("com.cortana.mobile.ACTION_ALARM_FIRE");
+        // Keep the v0.3.2 PendingIntent identity for existing alarms.
+        i.putExtra(EXTRA_ALARM_ID,id);i.putExtra(EXTRA_ALARM_LABEL,label);i.putExtra(EXTRA_TRIGGER,time);
+        return PendingIntent.getBroadcast(c,id.hashCode()&0x7fffffff,i,flags|PendingIntent.FLAG_IMMUTABLE);
+    }
+    private static String replace(Context c,JSONArray a,int idx,JSONObject o){
+        JSONObject old=idx<0?null:a.optJSONObject(idx);String id=o.optString("id");
         try {
-            JSONArray alarms = loadAlarms(context);
-            JSONObject obj = new JSONObject();
-            obj.put("id", id);
-            obj.put("hour", -1);
-            obj.put("minute", -1);
-            obj.put("triggerAtMs", triggerAtMs);
-            obj.put("label", cleanLabel + " (Snooze)");
-            obj.put("enabled", true);
-            alarms.put(obj);
-            saveAlarms(context, alarms);
-        } catch (Exception ignored) {}
-        return true;
+            boolean on=o.optBoolean("enabled");
+            if(on && !canScheduleExact(c))return "denied";
+            if(on && !schedule(c,o)){if(old!=null&&old.optBoolean("enabled"))schedule(c,old);return "failed";}
+            if(!on)cancelPending(c,id);
+            if(idx<0)a.put(o);else a.put(idx,o);
+            if(save(c,a))return "succeeded";
+            cancelPending(c,id);
+            if(old!=null && old.optBoolean("enabled"))schedule(c,old);
+        }catch(Exception ex){}
+        return "failed";
     }
-
-    public static void cancelAlarm(Context context, String id) {
-        if (id == null || id.isEmpty()) return;
-        AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
-        if (am != null) {
-            PendingIntent pi = buildAlarmPendingIntent(context, id, "", PendingIntent.FLAG_NO_CREATE);
-            if (pi != null) {
-                am.cancel(pi);
-                pi.cancel();
+    public static synchronized String scheduleDailyOrNext(Context c,int h,int m,String label){
+        try {JSONObject o=new JSONObject();o.put("hour",h);o.put("minute",m);o.put("label",label);o.put("enabled",true);return upsert(c,o.toString());}
+        catch(Exception e){return "failed";}
+    }
+    public static synchronized String upsert(Context c,String json){
+        try {
+            JSONObject in=new JSONObject(json);
+            String id=in.optString("id","");
+            JSONArray a=load(c);int idx=id.isEmpty()?-1:index(a,id);
+            if(!id.isEmpty() && idx<0)return "failed";
+            if(id.isEmpty())id=newId();
+            int h=in.optInt("hour",-1),m=in.optInt("minute",-1),mask=in.optInt("repeatMask",0);
+            if(h<0||h>23||m<0||m>59||mask<0||mask>127)return "failed";
+            int vol=in.optInt("volume",100),snooze=in.optInt("snoozeMinutes",5);
+            if(vol<1||vol>100||snooze<1||snooze>60)return "failed";
+            String label=in.optString("label","").trim();
+            if(label.length()>80)return "failed";
+            if(label.isEmpty())label=String.format(Locale.US,"Cortana Alarm %02d:%02d",h,m);
+            String tone=in.optString("toneUri","");
+            String oldTone=idx<0?"":a.getJSONObject(idx).optString("toneUri","");
+            String pickedTone="";
+            try {JSONObject pick=new JSONObject(prefs(c).getString("tone_picker_result","{}"));if(pick.optBoolean("selected"))pickedTone=pick.optString("uri");}catch(Exception ignored){}
+            if(tone.length()>1024||(!tone.isEmpty()&&(!tone.startsWith("content://")||(!tone.equals(oldTone)&&!tone.equals(pickedTone)))))return "failed";
+            String title=in.optString("toneTitle","System alarm");if(title.length()>120)title=title.substring(0,120);
+            JSONArray supplied=in.optJSONArray("dayMinutes"),times=new JSONArray();
+            for(int d=0;d<7;d++){int t=supplied==null?-1:supplied.optInt(d,-1);if(t< -1||t>=1440)return "failed";times.put(t);}
+            boolean openSpotify=in.optBoolean("openSpotify",false);
+            String spotify=in.optString("spotifyUri","").trim();
+            if(openSpotify&&!spotify.matches("spotify:(playlist|track):[A-Za-z0-9]{22}"))return "failed";
+            JSONObject o=new JSONObject();
+            o.put("openSpotify",openSpotify);o.put("spotifyUri",openSpotify?spotify:"");
+            o.put("id",id);o.put("hour",h);o.put("minute",m);o.put("repeatMask",mask);o.put("dayMinutes",times);
+            o.put("label",label);o.put("enabled",in.optBoolean("enabled",true));o.put("toneUri",tone);o.put("toneTitle",title);
+            o.put("volume",vol);o.put("snoozeMinutes",snooze);o.put("vibrate",in.optBoolean("vibrate",true));
+            o.put("skipAtMs",0);o.put("triggerAtMs",next(o,System.currentTimeMillis()+1000));
+            if(o.optLong("triggerAtMs")<0)return "failed";
+            return replace(c,a,idx,o);
+        }catch(Exception e){return "failed";}
+    }
+    public static synchronized String setEnabled(Context c,String id,boolean on){
+        JSONArray a=load(c);int idx=index(a,id);if(idx<0)return "failed";
+        try{
+            JSONObject o=new JSONObject(a.getJSONObject(idx).toString());
+            if(on){
+                o.put("skipAtMs",0);
+                if(o.optBoolean("isSnooze"))return "failed";
+                o.put("triggerAtMs",next(o,System.currentTimeMillis()+1000));
             }
-        }
-        JSONArray src = loadAlarms(context);
-        JSONArray kept = new JSONArray();
-        for (int i = 0; i < src.length(); i++) {
-            JSONObject o = src.optJSONObject(i);
-            if (o == null) continue;
-            if (!id.equals(o.optString("id", ""))) kept.put(o);
-        }
-        saveAlarms(context, kept);
+            o.put("enabled",on);return replace(c,a,idx,o);
+        }catch(Exception e){return "failed";}
     }
-
-    public static void markAlarmFired(Context context, String id) {
-        JSONArray src = loadAlarms(context);
-        JSONArray updated = new JSONArray();
-        for (int i = 0; i < src.length(); i++) {
-            JSONObject o = src.optJSONObject(i);
-            if (o == null) continue;
-            if (id.equals(o.optString("id", ""))) {
-                try { o.put("enabled", false); } catch (Exception ignored) {}
-            }
-            updated.put(o);
-        }
-        saveAlarms(context, updated);
+    public static synchronized String skipNext(Context c,String id){
+        JSONArray a=load(c);int idx=index(a,id);if(idx<0)return "failed";
+        try{
+            JSONObject o=new JSONObject(a.getJSONObject(idx).toString());
+            if(!o.optBoolean("enabled")||o.optInt("repeatMask",0)==0)return "failed";
+            long now=System.currentTimeMillis();
+            if(o.optLong("skipAtMs",0)>now) {o.put("skipAtMs",0);o.put("triggerAtMs",next(o,now+1000));}
+            else {long skipped=o.optLong("triggerAtMs");if(skipped<=now)return "failed";o.put("skipAtMs",skipped);o.put("triggerAtMs",next(o,skipped));}
+            return replace(c,a,idx,o);
+        }catch(Exception e){return "failed";}
     }
-
-    public static void setRingingState(Context context, String id, String label) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putString(KEY_RINGING_ID, id == null ? "" : id)
-            .putString(KEY_RINGING_LABEL, label == null ? "" : label)
-            .apply();
+    public static synchronized boolean snooze(Context c,String oldId,String label,int minutes){
+        if(!canScheduleExact(c))return false;
+        try{
+            JSONObject src=settings(c,oldId),o=new JSONObject(src.toString());String id="snz_"+newId();
+            long t=System.currentTimeMillis()+Math.max(1,Math.min(60,minutes))*60000L;
+            Calendar cal=Calendar.getInstance();cal.setTimeInMillis(t);
+            o.put("id",id);o.put("isSnooze",true);o.put("repeatMask",0);o.put("skipAtMs",0);o.put("enabled",true);
+            o.put("triggerAtMs",t);o.put("hour",cal.get(Calendar.HOUR_OF_DAY));o.put("minute",cal.get(Calendar.MINUTE));
+            o.put("label",label==null?"Cortana Snooze":label);
+            return "succeeded".equals(replace(c,load(c),-1,o));
+        }catch(Exception e){return false;}
     }
-
-    public static String getRingingAlarmId(Context context) {
-        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_RINGING_ID, "");
+    public static synchronized void cancelAlarm(Context c,String id){
+        if(id==null||id.isEmpty())return;
+        JSONArray a=load(c);int idx=index(a,id);if(idx<0)return;
+        cancelPending(c,id);a.remove(idx);save(c,a);
     }
-
-    public static String getRingingAlarmLabel(Context context) {
-        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_RINGING_LABEL, "");
-    }
-
-    public static void restoreAll(Context context) {
-        if (!canScheduleExact(context)) return;
-        AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
-        if (am == null) return;
-        long now = System.currentTimeMillis();
-        JSONArray alarms = loadAlarms(context);
-        JSONArray kept = new JSONArray();
-        for (int i = 0; i < alarms.length(); i++) {
-            JSONObject o = alarms.optJSONObject(i);
-            if (o == null) continue;
-            if (o.optBoolean("enabled", false) && o.optLong("triggerAtMs", 0L) > now + 1000L) {
-                applyAlarmClock(
-                    context,
-                    am,
-                    o.optString("id", ""),
-                    o.optString("label", "Cortana Alarm"),
-                    o.optLong("triggerAtMs", 0L)
-                );
-                kept.put(o);
-            }
-        }
-        saveAlarms(context, kept);
-    }
-
-    public static String listAlarmsJson(Context context) {
-        JSONObject root = new JSONObject();
-        try {
-            root.put("alarms", loadAlarms(context));
-            root.put("ringingId", getRingingAlarmId(context));
-            root.put("ringingLabel", getRingingAlarmLabel(context));
-            root.put("exactAllowed", canScheduleExact(context));
-        } catch (Exception ignored) {}
-        return root.toString();
-    }
-
-    private static boolean applyAlarmClock(
-            Context context, AlarmManager am, String id, String label, long triggerAtMs) {
-        try {
-            PendingIntent firePi = buildAlarmPendingIntent(context, id, label, PendingIntent.FLAG_UPDATE_CURRENT);
-            Intent showIntent = new Intent(context, MainActivity.class);
-            showIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-            int flags = PendingIntent.FLAG_UPDATE_CURRENT;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) flags |= PendingIntent.FLAG_IMMUTABLE;
-            PendingIntent showPi = PendingIntent.getActivity(context, id.hashCode() & 0x7FFFFFFF, showIntent, flags);
-            AlarmManager.AlarmClockInfo info = new AlarmManager.AlarmClockInfo(triggerAtMs, showPi);
-            am.setAlarmClock(info, firePi);
+    // Claim exactly the currently scheduled firing, then advance a recurrence before ringing.
+    public static synchronized boolean markAlarmFired(Context c,String id,long expected){
+        JSONArray a=load(c);int idx=index(a,id);if(idx<0)return false;
+        try{
+            JSONObject o=a.getJSONObject(idx);long t=o.optLong("triggerAtMs",0);
+            if(!o.optBoolean("enabled")||t<=0||(expected!=0&&expected!=t)||System.currentTimeMillis()+1200<t)return false;
+            if(o.optInt("repeatMask",0)>0){
+                o.put("skipAtMs",0);o.put("triggerAtMs",next(o,Math.max(System.currentTimeMillis(),t)+1000));
+                if(!schedule(c,o)){o.put("enabled",false);o.put("scheduleError","Unable to schedule next occurrence");}
+            }else o.put("enabled",false);
+            save(c,a);
             return true;
-        } catch (SecurityException se) {
-            return false;
-        } catch (Exception e) {
-            return false;
+        }catch(Exception e){return false;}
+    }
+    public static synchronized void restoreAll(Context c){
+        if(!canScheduleExact(c))return;
+        JSONArray a=load(c);long now=System.currentTimeMillis();
+        for(int i=0;i<a.length();i++){
+            JSONObject o=a.optJSONObject(i);if(o==null||!o.optBoolean("enabled"))continue;
+            try{
+                if(o.optInt("repeatMask",0)>0)o.put("triggerAtMs",next(o,now+1000));
+                else if(o.optLong("triggerAtMs",0)<=now+1000){o.put("enabled",false);continue;}
+                if(!schedule(c,o)){o.put("enabled",false);o.put("scheduleError","Failed to restore alarm");}
+            }catch(Exception ignored){}
         }
+        save(c,a);
     }
-
-    private static PendingIntent buildAlarmPendingIntent(Context context, String id, String label, int baseFlags) {
-        Intent intent = new Intent(context, AlarmReceiver.class);
-        intent.setAction("com.cortana.mobile.ACTION_ALARM_FIRE");
-        intent.putExtra(EXTRA_ALARM_ID, id);
-        intent.putExtra(EXTRA_ALARM_LABEL, label);
-        int flags = baseFlags;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) flags |= PendingIntent.FLAG_IMMUTABLE;
-        return PendingIntent.getBroadcast(context, id.hashCode() & 0x7FFFFFFF, intent, flags);
-    }
-
-    private static JSONArray loadAlarms(Context context) {
-        SharedPreferences p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        try {
-            return new JSONArray(p.getString(KEY_ALARMS, "[]"));
-        } catch (Exception e) {
-            return new JSONArray();
-        }
-    }
-
-    private static void saveAlarms(Context context, JSONArray alarms) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit()
-            .putString(KEY_ALARMS, alarms.toString())
-            .apply();
+    public static void setRingingState(Context c,String id,String label){prefs(c).edit().putString(KEY_RINGING_ID,id==null?"":id).putString(KEY_RINGING_LABEL,label==null?"":label).apply();}
+    public static String getRingingAlarmId(Context c){return prefs(c).getString(KEY_RINGING_ID,"");}
+    public static String getRingingAlarmLabel(Context c){return prefs(c).getString(KEY_RINGING_LABEL,"");}
+    public static synchronized String listAlarmsJson(Context c){
+        JSONObject r=new JSONObject();try{r.put("alarms",load(c));r.put("ringingId",getRingingAlarmId(c));r.put("ringingLabel",getRingingAlarmLabel(c));r.put("exactAllowed",canScheduleExact(c));}catch(Exception ignored){}return r.toString();
     }
 }

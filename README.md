@@ -7,7 +7,7 @@ Ready-to-build **Capacitor 6 Android APK project** styled after the desktop UNSC
 - `www/index.html` & `www/css/style.css` — UNSC slate-navy HUD (`#04141d` / `#07202c` / `#2c6d80` / `#45d6ee`), hexagonal crest, concentric `READY` orb, transcript console, `Send` / `Push to talk` / `Stop voice`, telemetry strip, and slim live update banner.
 - `www/js/api.js` — Single-file API contract client matching Mobile Link Phase 1. Edit this file only if Charlie renames any route.
 - `www/js/wav.js` — Pure client-side **16 kHz mono 16-bit PCM WAV** recorder for `WhisperSession`.
-- `www/js/updater.js` — Built-in GitHub Releases live update checker (`SpiritWolf92/cortana_mobile`), auto-checks on launch and adds a **Check for updates** button in the **Link** sheet.
+- `www/js/updater.js` — Built-in GitHub Releases live update checker (`SpiritWolf92/cortana_mobile`), auto-checks on launch and adds a **Check for updates** button in the **Update** tab.
 - `www/js/app.js` — QR pairing (`BarcodeDetector` + manual URL/token fallback), WebSocket mirror with auto-reconnect, SSE/JSON chat handling, WAV voice upload + Kokoro base64 playback, and one-tap **Get Tailscale** Play Store link.
 - `package.json` & `capacitor.config.json` — Capacitor 6 config with `cleartext: true` for LAN and Tailscale `100.x.x.x` HTTP endpoints.
 - `.github/workflows/build-apk.yml` — Compiles the `.apk` automatically on GitHub Actions, signs with your persistent keystore when secrets are configured, and publishes a **GitHub Release** whenever you push a `v*` tag.
@@ -44,3 +44,13 @@ All HTTP endpoints require `Authorization: Bearer <token>` and should return `40
 | `/api/chat` | `POST` | JSON `{ text, source: "mobile", speak }` | `text/event-stream` SSE (`data: {"delta":"..."}` / `{"reply":"...","audioBase64":"..."}` / `[DONE]`) **or** JSON `{ reply, audioBase64? }` |
 | `/api/voice/in` | `POST` | Raw `audio/wav` (**16 kHz mono 16-bit PCM**) | JSON `{ transcript, reply, audioBase64? }` (route Kokoro WAV back to phone when `speak=true`, not PC speakers) |
 | `/ws/mirror` | `WS` | Query `?token=<token>` | JSON frames for `state`, `message`, `telemetry`, `error` |
+
+## v0.3.3 — Terminal & Alarm Console
+
+- The app starts on the CTN 2198-5 terminal: **Initialize Link** opens pairing or the connected mirror; **Offline Console** intentionally makes no PC chat or voice requests. Settings retains Mobile Link; Update has its own tab.
+- Native alarms support edit/delete, enable/disable, weekly repetition and per-day overrides, skip/undo next occurrence, native system alarm ringtone selection, per-alarm media gain, snooze and vibration. Existing v0.3.2 alarms migrate without changing identity; no repeat selection means the next occurrence only. Android's exact-alarm permission is required. Test reboot and time-zone behavior on the target phone.
+- Spotify is an opt-in deep-link only. The system alarm tone always starts independently. Android/Spotify can restrict launching the player from a background service; a notification action offers a manual open, and playback is never claimed or assumed.
+- Wake word model is pinned to Sherpa-ONNX 2.0.4; the generated single-token label and all BPE tokens are checked in CI and again before JNI initialization. First widget capture now stops after 1.3 seconds of silence, or 3.5 seconds without speech; the generation guard and manual stop remain.
+- Check Settings permissions and test wake word, in-app and widget PTT, flashlight/DND, regular PC chat, alarms and their ringtone after installing. Android hardware acceptance is distinct from CI and DOM tests.
+
+Run regression checks: `python tests/test_v033.py`, existing protocol/offline/v0.3.2 suites, and `npm install && npm run test:ui`. The UI test runs the actual app JavaScript with a mocked native bridge. The recurrence test runs the actual pure Java calendar calculation; the native Android bridge still requires Gradle and device tests.

@@ -15,7 +15,7 @@ import org.json.JSONObject;
  */
 public class OfflineCommandParser {
     private static final Set<String> ALLOWED_APPS = new HashSet<>(
-        Arrays.asList("clock", "calendar", "calculator", "settings", "music")
+        Arrays.asList("clock", "calendar", "calculator", "settings", "music", "spotify")
     );
 
     private static final Pattern MULTI_STEP_RE = Pattern.compile("\\b(and then|then also|after that|and also)\\b");
@@ -54,6 +54,7 @@ public class OfflineCommandParser {
     public static ParsedCommand parse(String rawTranscript) {
         if (rawTranscript == null) return null;
         String s = rawTranscript.toLowerCase(Locale.US)
+            .replaceAll("[,;]", " ")
             .replaceAll("[.,!?]+$", "")
             .replaceAll("\\s+", " ")
             .trim();

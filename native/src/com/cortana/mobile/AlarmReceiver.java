@@ -14,9 +14,8 @@ public class AlarmReceiver extends BroadcastReceiver {
         if (intent == null) return;
         String id = intent.getStringExtra(CortanaAlarmStore.EXTRA_ALARM_ID);
         String label = intent.getStringExtra(CortanaAlarmStore.EXTRA_ALARM_LABEL);
-        if (id != null && !id.isEmpty()) {
-            CortanaAlarmStore.markAlarmFired(context, id);
-        }
+        if (id == null || id.isEmpty() || !CortanaAlarmStore.markAlarmFired(context, id,
+                intent.getLongExtra(CortanaAlarmStore.EXTRA_TRIGGER, 0L))) return;
         Intent svc = new Intent(context, AlarmRingingService.class);
         svc.setAction(AlarmRingingService.ACTION_START);
         svc.putExtra(CortanaAlarmStore.EXTRA_ALARM_ID, id == null ? "" : id);

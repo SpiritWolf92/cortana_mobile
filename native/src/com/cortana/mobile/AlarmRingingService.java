@@ -47,8 +47,8 @@ public class AlarmRingingService extends Service {
             return START_NOT_STICKY;
         }
         if (ACTION_SNOOZE.equals(action)) {
-            CortanaAlarmStore.snooze(this, currentId, currentLabel, 5);
-            stopAlarmAndSelf();
+            int minutes = CortanaAlarmStore.settings(this, currentId).optInt("snoozeMinutes", 5);
+            if (CortanaAlarmStore.snooze(this, currentId, currentLabel, minutes)) stopAlarmAndSelf();
             return START_NOT_STICKY;
         }
         currentId = intent != null && intent.getStringExtra(CortanaAlarmStore.EXTRA_ALARM_ID) != null
@@ -69,28 +69,43 @@ public class AlarmRingingService extends Service {
             try { startForeground(NOTIF_ID, notif); } catch (Exception ignored) {}
         }
         startRinging();
+        // The independent system tone remains the authority; deep-linking does not prove playback.
+        Intent spotify = spotifyIntent();
+        if (spotify != null && networkValidated()) {
+            try { startActivity(spotify); } catch (Exception ignored) {}
+        }
         return START_NOT_STICKY;
+    }
+
+    private Intent spotifyIntent() {
+        org.json.JSONObject cfg = CortanaAlarmStore.settings(this,currentId);
+        String uri=cfg.optString("spotifyUri","");
+        if (!cfg.optBoolean("openSpotify",false) || !uri.matches("spotify:(playlist|track):[A-Za-z0-9]{22}")) return null;
+        return new Intent(Intent.ACTION_VIEW,Uri.parse(uri)).setPackage("com.spotify.music").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+    }
+
+    private boolean networkValidated() {
+        try {
+            android.net.ConnectivityManager cm=(android.net.ConnectivityManager)getSystemService(Context.CONNECTIVITY_SERVICE);
+            if(cm==null)return false;
+            android.net.NetworkCapabilities caps=cm.getNetworkCapabilities(cm.getActiveNetwork());
+            return caps!=null&&caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+        }catch(Exception e){return false;}
     }
 
     private void startRinging() {
         stopMedia();
-        try {
-            Uri uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
-            if (uri == null) uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
-            player = new MediaPlayer();
-            player.setDataSource(this, uri);
-            player.setAudioAttributes(new AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_ALARM)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                .build());
-            player.setLooping(true);
-            player.prepare();
-            player.start();
-        } catch (Exception ignored) {}
+        org.json.JSONObject config = CortanaAlarmStore.settings(this, currentId);
+        Uri fallback = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
+        if (fallback == null) fallback = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
+        String tone = config.optString("toneUri", "");
+        Uri chosen = tone.isEmpty() ? fallback : Uri.parse(tone);
+        float volume = Math.max(0.01f, Math.min(1f, config.optInt("volume", 100) / 100f));
+        if (!playTone(chosen, volume) && !tone.isEmpty()) playTone(fallback, volume);
 
         try {
             vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
-            if (vibrator != null && vibrator.hasVibrator()) {
+            if (config.optBoolean("vibrate", true) && vibrator != null && vibrator.hasVibrator()) {
                 long[] pattern = {0, 600, 400};
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     vibrator.vibrate(VibrationEffect.createWaveform(pattern, 0));
@@ -99,6 +114,20 @@ public class AlarmRingingService extends Service {
                 }
             }
         } catch (Exception ignored) {}
+    }
+
+    private boolean playTone(Uri uri, float volume) {
+        if (uri == null) return false;
+        try {
+            player = new MediaPlayer();
+            player.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build());
+            player.setDataSource(this, uri); player.setLooping(true); player.setVolume(volume, volume);
+            player.prepare(); player.start(); return true;
+        } catch (Exception e) {
+            if (player != null) { try { player.release(); } catch (Exception ignored) {} player=null; }
+            return false;
+        }
     }
 
     private void stopMedia() {
@@ -157,7 +186,7 @@ public class AlarmRingingService extends Service {
         snoozeIntent.setAction(ACTION_SNOOZE);
         PendingIntent snoozePi = PendingIntent.getService(this, 3, snoozeIntent, flags);
 
-        return new NotificationCompat.Builder(this, CHANNEL_ID)
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
             .setContentTitle("Cortana Alarm")
             .setContentText(label)
@@ -167,7 +196,9 @@ public class AlarmRingingService extends Service {
             .setFullScreenIntent(openPi, true)
             .setContentIntent(openPi)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop", dismissPi)
-            .addAction(android.R.drawable.ic_popup_reminder, "Snooze 5m", snoozePi)
-            .build();
+            .addAction(android.R.drawable.ic_popup_reminder, "Snooze " + CortanaAlarmStore.settings(this,currentId).optInt("snoozeMinutes",5) + "m", snoozePi);
+        Intent spotify=spotifyIntent();
+        if(spotify!=null) builder.addAction(android.R.drawable.ic_media_play,"Open Spotify",PendingIntent.getActivity(this,4,spotify,flags));
+        return builder.build();
     }
 }

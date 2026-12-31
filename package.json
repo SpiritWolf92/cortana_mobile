@@ -1,17 +1,19 @@
 {
   "name": "cortana-mobile-companion",
-  "version": "0.1.0",
-  "description": "UNSC Cortana Mobile Companion — Capacitor Android mirror client (Phase 2)",
+  "version": "0.3.3",
+  "description": "UNSC Cortana Mobile Companion \u2014 Capacitor Android mirror client (Phase 2)",
   "private": true,
   "scripts": {
     "cap:sync": "npx cap sync android",
-    "cap:open": "npx cap open android"
+    "cap:open": "npx cap open android",
+    "test:ui": "node tests/test_ui_v033.cjs"
   },
   "dependencies": {
     "@capacitor/core": "^6.1.2"
   },
   "devDependencies": {
     "@capacitor/android": "^6.1.2",
-    "@capacitor/cli": "^6.1.2"
+    "@capacitor/cli": "^6.1.2",
+    "jsdom": "26.1.0"
   }
 }

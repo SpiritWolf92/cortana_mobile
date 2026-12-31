@@ -57,6 +57,8 @@
   };
 
   let pairing = loadPairing();
+  let offlineMode = false;
+  let connState = "offline", turnState = "idle";
   let speakReplies = localStorage.getItem(VOICE_KEY) !== "false";
   let handsFreeEnabled = localStorage.getItem("cortana_hands_free") !== "false";
   let ws = null;
@@ -176,16 +178,24 @@
     el.pairError.classList.remove("hidden");
   }
 
-  function setConn(state, label) {
-    el.connDot.dataset.conn = state;
-    el.connLabel.innerHTML = `<span class="conn-dot" id="conn-dot" data-conn="${state}"></span> ${label}`;
-    el.connDot = el.connLabel.querySelector(".conn-dot");
+  function renderUnifiedStatus() {
+    const online = !offlineMode && ["http","online"].includes(connState);
+    const active = ["listening","thinking","speaking"].includes(turnState);
+    const state = active ? turnState : (online ? "ready" : "offline");
+    el.statusOrb.dataset.state = state === "ready" ? "idle" : state;
+    el.statusText.textContent = state.toUpperCase();
+    const desc = state === "offline"
+      ? (connState === "reconnecting" && !offlineMode ? "Connecting… · local actions ready" : "Offline · local actions ready")
+      : state === "ready" ? "Ready · PC connected" : state[0].toUpperCase()+state.slice(1);
+    const dot=document.createElement("span");dot.className="conn-dot";dot.id="conn-dot";dot.dataset.conn=state;
+    el.connLabel.replaceChildren(dot, document.createTextNode(" "+desc));
+    el.connDot=dot;
+    $("landing-link").textContent = online ? "PC LINK: CONNECTED" : "PC LINK: OFFLINE / NOT INITIALIZED";
   }
-
+  function setConn(state, _label) { connState = offlineMode ? "offline" : state; renderUnifiedStatus(); }
   function setCortanaState(state) {
-    const s = ["idle", "listening", "thinking", "speaking"].includes(state) ? state : "idle";
-    el.statusOrb.dataset.state = s;
-    el.statusText.textContent = s === "idle" ? "READY" : s.toUpperCase();
+    turnState = ["idle","listening","thinking","speaking"].includes(state) ? state : "idle";
+    renderUnifiedStatus();
   }
 
   function updateVoiceToggleUI() {
@@ -195,6 +205,7 @@
   }
 
   function switchScreen(name) {
+    $("screen-landing").classList.toggle("active", name === "landing");
     el.screenPair.classList.toggle("active", name === "pair");
     el.screenChat.classList.toggle("active", name === "chat");
   }
@@ -270,6 +281,12 @@
     return { item, body, head };
   }
 
+  function annotateLocal(message, result) {
+    const info=document.createElement("small");info.className="msg-local";
+    info.textContent="• Local"+(Number.isFinite(result.latencyMs)?" "+result.latencyMs+"ms":"")+" · "+(result.status||"completed");
+    message.item.appendChild(info);
+  }
+
   function renderHistory(messages) {
     el.chatLog.querySelectorAll(".msg").forEach((n) => n.remove());
     if (!Array.isArray(messages) || messages.length === 0) {
@@ -283,7 +300,9 @@
   }
 
   function updateSettingsMeta() {
-    if (!pairing) return;
+    if (!pairing) {
+      el.metaUrl.textContent = "Unpaired"; el.metaToken.textContent = "—"; el.metaVersion.textContent = "Offline"; return;
+    }
     el.metaUrl.textContent = pairing.url;
     el.metaToken.textContent = pairing.token.length > 8 ? `${pairing.token.slice(0, 4)}…${pairing.token.slice(-4)}` : "••••";
     el.metaVersion.textContent = pairing.version || "Connected";
@@ -312,9 +331,10 @@
   }
 
   async function refreshHttpStatus({ silent = true } = {}) {
-    if (!pairing) return false;
+    if (!pairing || offlineMode) return false;
     try {
       const status = await api.fetchStatus(pairing.url, pairing.token);
+      if (offlineMode || !pairing) return false;
       httpReachable = true;
       applyStatusTelemetry(status);
       if (!ws || ws.readyState !== WebSocket.OPEN) {
@@ -335,7 +355,7 @@
 
   async function syncHistory({ silent = true, force = false } = {}) {
     if (force && syncingHistory) await historySyncFinished;
-    if (!pairing || sending || activeRecorder || syncingHistory) return false;
+    if (!pairing || offlineMode || sending || activeRecorder || syncingHistory) return false;
     const now = Date.now();
     if (!force && now - lastHistorySyncAt < 2000) return false;
     syncingHistory = true;
@@ -370,7 +390,7 @@
 
   function handleAppResume() {
     v03RefreshUi();
-    if (!pairing || !el.screenChat.classList.contains("active")) return;
+    if (!pairing || offlineMode || !el.screenChat.classList.contains("active")) return;
     refreshHttpStatus({ silent: true });
     syncHistory({ silent: true });
     if (!ws || (ws.readyState !== WebSocket.OPEN && ws.readyState !== WebSocket.CONNECTING)) {
@@ -379,9 +399,11 @@
   }
 
   async function enterChat() {
+    offlineMode = false;
     syncWidgetPrefs();
     if (!pairing) return switchScreen("pair");
     switchScreen("chat");
+    setConn("reconnecting", "Connecting…");
     updateSettingsMeta();
     updateVoiceToggleUI();
     const ok = await refreshHttpStatus({ silent: false });
@@ -408,6 +430,7 @@
 
   function connectWs() {
     clearTimeout(reconnectTimer);
+    if (offlineMode || !pairing) return;
     if (ws) {
       ws.onclose = null;
       ws.close();
@@ -560,7 +583,7 @@
   }
 
   function isBrainReachable() {
-    return Boolean(httpReachable || (ws && ws.readyState === WebSocket.OPEN));
+    return !offlineMode && Boolean(httpReachable || (ws && ws.readyState === WebSocket.OPEN));
   }
 
   async function sendText() {
@@ -578,7 +601,8 @@
         const localRes = JSON.parse(wb.tryLocalCommand(text) || "{}");
         if (localRes && localRes.matched) {
           const replyText = localRes.reply || (localRes.status === "succeeded" ? "Done." : `Local action ${localRes.status || "failed"}.`);
-          appendMessage("assistant", replyText);
+          const message = appendMessage("assistant", replyText);
+          annotateLocal(message, localRes);
           const msLabel = typeof localRes.latencyMs === "number" ? ` · ${localRes.latencyMs}ms` : "";
           el.telemetry1.textContent = `Local · ${localRes.status || "done"}${msLabel}`;
           sending = false;
@@ -586,11 +610,14 @@
           v03RefreshUi();
           return;
         }
-      } catch (_) {}
+      } catch (_) {
+        appendMessage("assistant","Local command processing failed; not sent to the PC.");
+        sending=false;setCortanaState("idle");return;
+      }
     }
 
-    if (!pairing) {
-      appendMessage("assistant", "Not paired with a Windows Cortana PC. Local phone commands still work.");
+    if (!pairing || offlineMode || (!isBrainReachable() && !await refreshHttpStatus({silent:true}))) {
+      appendMessage("assistant", "PC brain not connected. Local phone commands still work.");
       sending = false;
       setCortanaState("idle");
       return;
@@ -659,17 +686,21 @@
             if (localRes && localRes.matched) {
               if (offlineTranscript) appendMessage("user", offlineTranscript);
               const replyText = localRes.reply || (localRes.status === "succeeded" ? "Done." : `Local action ${localRes.status || "failed"}.`);
-              appendMessage("assistant", replyText);
+              const message = appendMessage("assistant", replyText);
+              annotateLocal(message, localRes);
               const msLabel = typeof localRes.latencyMs === "number" ? ` · ${localRes.latencyMs}ms` : "";
               el.telemetry1.textContent = `Local voice · ${localRes.status || "done"}${msLabel}`;
               el.voiceState.textContent = "Voice · ready";
               v03RefreshUi();
               return;
             }
-          } catch (_) {}
+          } catch (_) {
+            appendMessage("assistant","Local voice processing failed; not sent to the PC.");
+            el.voiceState.textContent="Voice · ready";return;
+          }
         }
 
-        if (!pairing || !isBrainReachable()) {
+        if (!pairing || offlineMode || (!isBrainReachable() && !await refreshHttpStatus({silent:true}))) {
           if (offlineTranscript) appendMessage("user", offlineTranscript);
           appendMessage(
             "assistant",
@@ -739,6 +770,8 @@
 
   if (el.btnRefresh) {
     el.btnRefresh.addEventListener("click", () => {
+      v03RefreshUi();
+      if (offlineMode || !pairing) return;
       refreshHttpStatus({ silent: true });
       syncHistory({ silent: false, force: true });
     });
@@ -754,11 +787,13 @@
     speakReplies = !speakReplies;
     localStorage.setItem(VOICE_KEY, String(speakReplies));
     updateVoiceToggleUI();
+    syncWidgetPrefs();
     if (!speakReplies) stopCurrentAudio();
   });
 
   el.btnOpenSettings.addEventListener("click", () => {
     updateSettingsMeta();
+    el.prefsBackdrop.classList.add("hidden");
     el.settingsBackdrop.classList.remove("hidden");
   });
   el.btnCloseSettings.addEventListener("click", () => el.settingsBackdrop.classList.add("hidden"));
@@ -795,8 +830,9 @@
   }
 
   async function openChatsDrawer() {
-    if (!pairing || !el.chatsBackdrop) return;
+    if (!el.chatsBackdrop) return;
     el.chatsBackdrop.classList.remove("hidden");
+    if (offlineMode || !pairing) { el.chatsList.textContent="Current: Offline console"; showChatsError("Initialize PC Link to switch saved conversations."); return; }
     showChatsError("");
     el.chatsList.innerHTML = '<div class="chats-empty">Loading conversations…</div>';
     try {
@@ -869,8 +905,22 @@
   }
 
   syncWidgetPrefs();
-  if (pairing) enterChat();
-  else switchScreen("pair");
+  updateVoiceToggleUI();
+  switchScreen("landing");
+  $("landing-core").textContent = window.CortanaWidget ? "ONLINE" : "UNAVAILABLE";
+  renderUnifiedStatus();
+  $("btn-initialize-link").addEventListener("click", () => { offlineMode=false; enterChat(); });
+  $("btn-offline-console").addEventListener("click", () => {
+    offlineMode=true; disconnectWs(); httpReachable=false; setConn("offline","Offline");
+    switchScreen("chat"); el.telemetry1.textContent="Local core ready · Offline console"; el.telemetry2.textContent="No PC requests in this console";
+    updateVoiceToggleUI(); v03RefreshUi();
+  });
+  $("btn-pair-back").addEventListener("click", () => { stopScanner(); switchScreen("landing"); });
+  $("btn-return-terminal").addEventListener("click", () => {
+    el.prefsBackdrop.classList.add("hidden"); disconnectWs(); httpReachable=false; setConn("offline","Offline"); setCortanaState("idle"); switchScreen("landing");
+  });
+  $("btn-open-update").addEventListener("click",()=>{ $("update-backdrop").classList.remove("hidden"); window.CortanaUpdater?.checkForUpdates({manual:true}); });
+  $("btn-close-update").addEventListener("click",()=> $("update-backdrop").classList.add("hidden"));
 
   // --- Mobile v0.3.2: Clean Settings/Alarms tabs, live perm badges, wake-word errors & auto-register ---
   function initV03Controls() {
@@ -953,7 +1003,7 @@
           else dStatus.textContent = st.lastError ? `Error (${st.lastError})` : "Not registered";
         }
 
-        if (tryAutoRegister && st.phoneActionsEnabled && !st.registered && pairing && !autoRegAttempted) {
+        if (tryAutoRegister && st.phoneActionsEnabled && !st.registered && pairing && !offlineMode && !autoRegAttempted) {
           if (typeof wb.registerDeviceAsync === "function") {
             autoRegAttempted = true;
             wb.registerDeviceAsync();
@@ -971,52 +1021,129 @@
       } catch (_) {}
     }
 
-    function refreshAlarmsUi() {
+    const dayNames=["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
+    let editing=null, pickRequest="", activeToneUri="", activeToneTitle="System alarm", listFingerprint="";
+    const editor=$("alarm-editor"), editorError=$("editor-error");
+    const fmt=(h,m)=>String(h).padStart(2,"0")+":"+String(m).padStart(2,"0");
+    function clockText(a){
+      if(a.enabled && a.triggerAtMs>0) { const d=new Date(a.triggerAtMs);return fmt(d.getHours(),d.getMinutes()); }
+      return a.hour>=0 && a.minute>=0?fmt(a.hour,a.minute):"—";
+    }
+    function repeatText(a){
+      const mask=Number(a.repeatMask)||0;
+      if(!mask)return a.isSnooze?"Snooze":"Once";
+      if(mask===127)return "Every day";
+      if(mask===62)return "On weekdays";
+      return dayNames.filter((_,i)=>mask&(1<<i)).map(x=>x.slice(0,3)).join(" · ");
+    }
+    function countdown(a){
+      if(!a.enabled)return "Disabled";
+      let mins=Math.max(0,Math.ceil((Number(a.triggerAtMs)-Date.now())/60000));
+      if(!Number.isFinite(mins))return "Next occurrence";
+      if(mins>=1440)return "In "+Math.floor(mins/1440)+"d "+Math.floor(mins%1440/60)+"h";
+      return "In "+(mins>=60?Math.floor(mins/60)+"h ":"")+(mins%60)+"m";
+    }
+    function showEditorError(message){editorError.textContent=message||"";editorError.classList.toggle("hidden",!message);}
+    function setTone(uri,title){activeToneUri=uri||"";activeToneTitle=title||"System alarm";$("alarm-tone-title").textContent=activeToneTitle;refreshEditorSummary();}
+    function pollTone(){
+      if(!pickRequest||!wb?.getAlarmToneSelection)return;
+      try{const t=JSON.parse(wb.getAlarmToneSelection());if(t.requestId===pickRequest){pickRequest="";if(t.selected)setTone(t.uri,t.title);}}catch(_){}
+    }
+    function makeToggle(on,label){
+      const wrap=document.createElement("label");wrap.className="switch-toggle";
+      const inp=document.createElement("input");inp.type="checkbox";inp.checked=on;inp.setAttribute("aria-label",label);
+      wrap.append(inp,document.createElement("span"));return [wrap,inp];
+    }
+    function openEditor(a){
+      editing=a||null;pickRequest="";showEditorError("");
+      $("alarm-editor-title").textContent=a?"EDIT ALARM":"ADD ALARM";
+      $("btn-delete-alarm").classList.toggle("hidden",!a);
+      const now=new Date(Date.now()+60000);
+      inputAlarmTime.value=a&&a.hour>=0?fmt(a.hour,a.minute):fmt(now.getHours(),now.getMinutes());
+      inputAlarmLabel.value=a?.label||"";$("alarm-enabled").checked=a?a.enabled!==false:true;
+      $("alarm-volume").value=a?.volume||100;$("alarm-volume-label").textContent=$("alarm-volume").value+"%";
+      $("alarm-snooze").value=String(a?.snoozeMinutes||5);$("alarm-vibrate").checked=a?.vibrate!==false;
+      setTone(a?.toneUri,a?.toneTitle);
+      $("alarm-spotify").checked=!!a?.openSpotify;$("alarm-spotify-uri").value=a?.spotifyUri||"";
+      $("alarm-spotify-uri").disabled=!$("alarm-spotify").checked;
+      const days=$("alarm-days");days.replaceChildren();
+      for(let d=0;d<7;d++){
+        const row=document.createElement("div");row.className="editor-row day-row";
+        const label=document.createElement("span");label.textContent=dayNames[d];
+        const timer=document.createElement("input");timer.type="time";timer.setAttribute("aria-label",dayNames[d]+" time");
+        const custom=a?.dayMinutes?.[d];timer.value=Number.isInteger(custom)&&custom>=0?fmt(Math.floor(custom/60),custom%60):inputAlarmTime.value;
+        timer.dataset.custom=Number.isInteger(custom)&&custom>=0?"yes":"no";
+        timer.addEventListener("change",()=>{timer.dataset.custom="yes";refreshEditorSummary();});
+        const [toggle,check]=makeToggle(Boolean((a?.repeatMask||0)&(1<<d)),dayNames[d]+" repeat");
+        const sync=()=>{row.classList.toggle("selected",check.checked);timer.disabled=!check.checked;};
+        check.addEventListener("change",()=>{sync();refreshEditorSummary();});sync();
+        row.append(label,timer,toggle);days.append(row);
+      }
+      refreshEditorSummary();editor.classList.remove("hidden");
+    }
+    function refreshEditorSummary(){
+      const days=[...$("alarm-days").children], now=new Date(), parts=inputAlarmTime.value.split(":").map(Number);
+      const mask=days.reduce((m,row,d)=>m|(row.querySelector('input[type="checkbox"]').checked?1<<d:0),0);
+      if(!$("alarm-enabled").checked){$("alarm-next-preview").textContent="Disabled";}
+      else if(parts.length===2&&parts.every(Number.isFinite)){
+        for(let i=0;i<8;i++){
+          const d=new Date(now);d.setDate(now.getDate()+i);
+          if(mask&&!(mask&(1<<d.getDay())))continue;
+          const row=days[d.getDay()], time=row?.querySelector('input[type="time"]');
+          const tm=mask&&time?.dataset.custom==="yes"?time.value.split(":").map(Number):parts;
+          d.setHours(tm[0],tm[1],0,0);if(d<=now)continue;
+          $("alarm-next-preview").textContent=(i===0?"Today":i===1?"Tomorrow":dayNames[d.getDay()])+" · "+fmt(d.getHours(),d.getMinutes());break;
+        }
+      }
+      $("alarm-sound-summary").textContent=activeToneTitle+" · "+$("alarm-volume").value+"% · Snooze "+$("alarm-snooze").value+" min"+($("alarm-vibrate").checked?" · Vibrates":"");
+    }
+    function closeEditor(){editor.classList.add("hidden");editing=null;pickRequest="";}
+    function refreshAlarmsUi(force=false) {
+      pollTone();
       if (!wb || typeof wb.listAlarmsJson !== "function") {
-        if (alarmsList) alarmsList.innerHTML = '<div class="chats-empty">Native alarms run inside the Android APK.</div>';
+        if (alarmsList) alarmsList.textContent="Native alarms run inside the Android APK.";
         return;
       }
       try {
-        const data = JSON.parse(wb.listAlarmsJson() || "{}");
-        if (alarmsPermWarn) alarmsPermWarn.classList.toggle("hidden", !!data.exactAllowed);
-        if (alarmBanner && alarmBannerText) {
-          if (data.ringingId) {
-            alarmBannerText.textContent = `ALARM // ${data.ringingLabel || "Cortana Alarm"}`;
-            alarmBanner.classList.remove("hidden");
-          } else {
-            alarmBanner.classList.add("hidden");
-          }
+        const data=JSON.parse(wb.listAlarmsJson()||"{}");
+        alarmsPermWarn.classList.toggle("hidden",!!data.exactAllowed);
+        if(data.ringingId){alarmBannerText.textContent="ALARM // "+(data.ringingLabel||"Cortana Alarm");alarmBanner.classList.remove("hidden");
+          const ringing=data.alarms?.find(a=>a.id===data.ringingId);btnAlarmSnooze.textContent="Snooze "+(ringing?.snoozeMinutes||5)+"m";
+        }else alarmBanner.classList.add("hidden");
+        if(el.alarmsBackdrop.classList.contains("hidden")&&!force)return;
+        const alarms=(data.alarms||[]).filter(a=>a && (!a.isSnooze||a.enabled)).sort((a,b)=>clockText(a).localeCompare(clockText(b)));
+        const fingerprint=JSON.stringify(alarms)+Math.floor(Date.now()/60000);
+        if(!force && fingerprint===listFingerprint)return;
+        listFingerprint=fingerprint;alarmsList.replaceChildren();
+        if(!alarms.length){alarmsList.textContent="No alarms yet. Tap + to create one.";return;}
+        for(const a of alarms){
+          const card=document.createElement("article");card.className="alarm-card "+(a.enabled?"enabled":"disabled");
+          const time=document.createElement("button");time.type="button";time.className="alarm-timebox";time.textContent="◷ "+clockText(a);time.setAttribute("aria-label","Edit "+a.label);
+          time.addEventListener("click",()=>openEditor(a));
+          const details=document.createElement("div");details.className="alarm-details";details.setAttribute("role","button");details.tabIndex=0;details.addEventListener("click",()=>openEditor(a));details.addEventListener("keydown",e=>{if(e.key==="Enter")openEditor(a);});
+          const count=document.createElement("span");count.className="alarm-countdown";count.textContent=countdown(a);
+          const name=document.createElement("strong");name.textContent=a.label||"Cortana Alarm";
+          const rep=document.createElement("small");rep.textContent=(a.skipAtMs&&a.skipAtMs>Date.now()?"Skipped next · ":"")+"↻ "+repeatText(a);
+          details.append(count,name,rep);
+          const skip=document.createElement("button");skip.className="alarm-skip";skip.type="button";skip.textContent=a.skipAtMs>Date.now()?"↶":"◴";skip.title=a.skipAtMs>Date.now()?"Undo skip":"Skip next occurrence";skip.setAttribute("aria-label",skip.title+" "+a.label);skip.disabled=!a.enabled||!a.repeatMask;
+          skip.addEventListener("click",()=>{const status=wb.skipNextAlarm(a.id);showAlarmsError(status==="succeeded"?"":("Skip "+status));refreshAlarmsUi(true);});
+          const [toggle,check]=makeToggle(!!a.enabled,"Enable "+a.label);
+          check.addEventListener("change",()=>{let status;if(a.isSnooze&&!check.checked){wb.cancelAlarm(a.id);status="succeeded";}else status=wb.setAlarmEnabled(a.id,check.checked);if(status!=="succeeded"){check.checked=!!a.enabled;showAlarmsError("Alarm "+status);}else showAlarmsError("");refreshAlarmsUi(true);});
+          if(a.isSnooze){time.disabled=true;details.replaceWith(details.cloneNode(true));}
+          card.append(time,details,skip,toggle);alarmsList.append(card);
         }
-        if (alarmsList) {
-          const active = (data.alarms || []).filter((a) => a && a.enabled);
-          alarmsList.innerHTML = "";
-          if (active.length === 0) {
-            alarmsList.innerHTML = '<div class="chats-empty">No active Cortana alarms.</div>';
-            return;
-          }
-          for (const a of active) {
-            const row = document.createElement("div");
-            row.className = "meta-row";
-            const label = document.createElement("span");
-            const timeStr = (a.hour >= 0 && a.minute >= 0)
-              ? `${String(a.hour).padStart(2, "0")}:${String(a.minute).padStart(2, "0")}`
-              : "Snooze";
-            label.textContent = a.label ? `${timeStr} — ${a.label}` : timeStr;
-            const btn = document.createElement("button");
-            btn.className = "unsc-btn unsc-btn-sm";
-            btn.type = "button";
-            btn.textContent = "Cancel";
-            btn.addEventListener("click", () => {
-              wb.cancelAlarm(a.id);
-              refreshAlarmsUi();
-            });
-            row.appendChild(label);
-            row.appendChild(btn);
-            alarmsList.appendChild(row);
-          }
-        }
-      } catch (_) {}
+      } catch (_) {showAlarmsError("Could not load alarm state.");}
     }
+    $("btn-add-alarm").addEventListener("click",()=>openEditor(null));
+    $("btn-editor-back").addEventListener("click",closeEditor);
+    $("btn-editor-cancel").addEventListener("click",closeEditor);
+    $("btn-delete-alarm").addEventListener("click",()=>{if(editing&&window.confirm("Delete this alarm?")){wb.cancelAlarm(editing.id);closeEditor();refreshAlarmsUi(true);}});
+    $("alarm-volume").addEventListener("input",()=> { $("alarm-volume-label").textContent=$("alarm-volume").value+"%";refreshEditorSummary(); });
+    $("alarm-enabled").addEventListener("change",refreshEditorSummary);
+    $("alarm-snooze").addEventListener("change",refreshEditorSummary);$("alarm-vibrate").addEventListener("change",refreshEditorSummary);
+    $("alarm-spotify").addEventListener("change",()=>{$("alarm-spotify-uri").disabled=!$("alarm-spotify").checked;});
+    inputAlarmTime.addEventListener("change",()=>{for(const field of $("alarm-days").querySelectorAll('input[type="time"]'))if(field.dataset.custom!=="yes")field.value=inputAlarmTime.value;refreshEditorSummary();});
+    $("btn-alarm-tone").addEventListener("click",()=>{if(!wb?.chooseAlarmTone){showEditorError("Native ringtone picker is unavailable.");return;}pickRequest=String(Date.now())+Math.random().toString(36);wb.chooseAlarmTone(activeToneUri,pickRequest);});
 
     v03RefreshUi = () => {
       refreshDeviceUi({ tryAutoRegister: false });
@@ -1038,8 +1165,8 @@
       el.btnOpenAlarms.addEventListener("click", () => {
         showAlarmsError("");
         refreshDeviceUi({ tryAutoRegister: false });
-        refreshAlarmsUi();
         el.alarmsBackdrop.classList.remove("hidden");
+        refreshAlarmsUi(true);
       });
     }
     if (el.btnCloseAlarms && el.alarmsBackdrop) {
@@ -1048,33 +1175,24 @@
 
     if (alarmAddForm && inputAlarmTime) {
       alarmAddForm.addEventListener("submit", (e) => {
-        e.preventDefault();
-        showAlarmsError("");
-        const val = String(inputAlarmTime.value || "").trim();
-        const m = val.match(/^(\d{1,2}):(\d{2})$/);
-        if (!m) {
-          showAlarmsError("Pick a valid alarm time.");
-          return;
-        }
-        const hour = parseInt(m[1], 10);
-        const minute = parseInt(m[2], 10);
-        const label = inputAlarmLabel ? inputAlarmLabel.value.trim() : "";
-        if (!wb || typeof wb.scheduleAlarm !== "function") {
-          showAlarmsError("Native alarms require the Android APK.");
-          return;
-        }
-        try {
-          const res = JSON.parse(wb.scheduleAlarm(hour, minute, label) || "{}");
-          if (res.status === "succeeded") {
-            if (inputAlarmLabel) inputAlarmLabel.value = "";
-            showToast(`Alarm set for ${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`);
-            refreshAlarmsUi();
-          } else {
-            showAlarmsError(res.error || `Could not set alarm (${res.status || "failed"}).`);
-          }
-        } catch (err) {
-          showAlarmsError("Could not schedule alarm.");
-        }
+        e.preventDefault();showEditorError("");
+        const [hour,minute]=inputAlarmTime.value.split(":").map(Number);
+        if(!Number.isInteger(hour)||!Number.isInteger(minute)){showEditorError("Choose a time.");return;}
+        let mask=0;const dayMinutes=[];
+        [...$("alarm-days").children].forEach((row,d)=>{
+          const check=row.querySelector('input[type="checkbox"]'), timer=row.querySelector('input[type="time"]');
+          if(check.checked)mask|=1<<d;
+          const parts=timer.value.split(":").map(Number);
+          dayMinutes.push(check.checked&&timer.dataset.custom==="yes"&&parts.length===2?parts[0]*60+parts[1]:-1);
+        });
+        if(!wb?.saveAlarmJson){showEditorError("Native alarm scheduler is unavailable.");return;}
+        const payload={id:editing?.id||"",hour,minute,label:inputAlarmLabel.value.trim(),enabled:$("alarm-enabled").checked,repeatMask:mask,dayMinutes,
+          toneUri:activeToneUri,toneTitle:activeToneTitle,volume:Number($("alarm-volume").value),snoozeMinutes:Number($("alarm-snooze").value),vibrate:$("alarm-vibrate").checked,
+          openSpotify:$("alarm-spotify").checked,spotifyUri:$("alarm-spotify-uri").value.trim()};
+        if(payload.openSpotify&&!/^spotify:(playlist|track):[A-Za-z0-9]{22}$/.test(payload.spotifyUri)){showEditorError("Enter a valid Spotify playlist or track URI.");return;}
+        let status=wb.saveAlarmJson(JSON.stringify(payload));
+        if(status!=="succeeded"){showEditorError(status==="denied"?"Allow exact alarms in Settings first.":"Alarm could not be saved.");return;}
+        closeEditor();refreshAlarmsUi(true);showToast("Alarm saved");
       });
     }
 
@@ -1125,7 +1243,7 @@
 
     refreshDeviceUi({ tryAutoRegister: true });
     refreshAlarmsUi();
-    setInterval(refreshAlarmsUi, 2000);
+    setInterval(()=>refreshAlarmsUi(), 2000);
   }
   initV03Controls();
 

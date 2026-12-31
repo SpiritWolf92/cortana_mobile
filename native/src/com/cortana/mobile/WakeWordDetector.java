@@ -123,6 +123,7 @@ public class WakeWordDetector {
 
     private boolean initSpotter() {
         try {
+            validateKeywordAssets();
             OnlineTransducerModelConfig transducer = new OnlineTransducerModelConfig();
             transducer.setEncoder(MODEL_DIR + "/encoder.int8.onnx");
             transducer.setDecoder(MODEL_DIR + "/decoder.int8.onnx");
@@ -152,6 +153,27 @@ public class WakeWordDetector {
             String msg = t.getMessage();
             lastError = t.getClass().getSimpleName() + (msg != null && !msg.isEmpty() ? ": " + msg : "");
             return false;
+        }
+    }
+
+    private void validateKeywordAssets() throws java.io.IOException {
+        java.util.Set<String> known = new java.util.HashSet<>();
+        try (java.io.BufferedReader r = new java.io.BufferedReader(new java.io.InputStreamReader(
+                context.getAssets().open(MODEL_DIR + "/tokens.txt"), java.nio.charset.StandardCharsets.UTF_8))) {
+            String line;
+            while ((line=r.readLine())!=null) {
+                String[] pair=line.trim().split("\\s+");
+                if(pair.length==2) known.add(pair[0]);
+            }
+        }
+        try (java.io.BufferedReader r = new java.io.BufferedReader(new java.io.InputStreamReader(
+                context.getAssets().open(MODEL_DIR + "/keywords.txt"), java.nio.charset.StandardCharsets.UTF_8))) {
+            String line=r.readLine();
+            if(line==null || r.readLine()!=null) throw new java.io.IOException("Invalid keyword count");
+            String[] pieces=line.trim().split("\\s+");
+            if(pieces.length<2 || !"@HEY_CORTANA".equals(pieces[pieces.length-1])) throw new java.io.IOException("Invalid keyword label");
+            for(int i=0;i<pieces.length-1;i++) if(!known.contains(pieces[i]) || "<unk>".equals(pieces[i]))
+                throw new java.io.IOException("Invalid keyword token");
         }
     }
 

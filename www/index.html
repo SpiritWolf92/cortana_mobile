@@ -29,8 +29,24 @@
     </div>
   </div>
 
+  <!-- HALO-INSPIRED TERMINAL LANDING -->
+  <section id="screen-landing" class="screen active terminal-landing" aria-label="Cortana terminal">
+    <header class="landing-brand"><span>UNITED NATIONS SPACE COMMAND</span>
+      <svg viewBox="0 0 48 56" width="52" height="58" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M24 2 L44 12 L44 34 C44 45 34 51 24 54 C14 51 4 45 4 34 L4 12 Z"/><path d="M8 17 24 31 40 17 24 45Z M11 9 24 21 37 9"/></svg>
+      <strong>ONI // SECTION III</strong><small>CLASSIFIED // SECURE TERMINAL</small>
+    </header>
+    <div class="terminal-card">
+      <div class="terminal-orb" aria-hidden="true"><div class="terminal-orbit orbit-a"></div><div class="terminal-orbit orbit-b"></div><div class="terminal-orbit orbit-c"></div><div class="terminal-core"></div></div>
+      <h1>CORTANA</h1><p class="terminal-serial">CTN 2198-5 // MOBILE LINK</p>
+      <div class="terminal-rule"></div>
+      <div class="terminal-readout"><span>NODE:</span><b id="landing-node">ANDROID LINK</b><span>PROTOCOL:</span><b id="landing-protocol">v1</b><span>LOCAL CORE:</span><b id="landing-core">CHECKING</b></div>
+      <small id="landing-link">PC LINK: NOT INITIALIZED</small>
+    </div>
+    <div class="terminal-actions"><button class="unsc-btn unsc-btn-primary btn-block" id="btn-initialize-link" type="button">INITIALIZE LINK <span>›</span></button><button class="unsc-btn btn-block" id="btn-offline-console" type="button">OFFLINE CONSOLE</button></div>
+    <footer class="landing-footer">UNSC // MOBILE TERMINAL // CTN 2198-5</footer>
+  </section>
   <!-- PAIRING SCREEN (UNSC HUD Style) -->
-  <section id="screen-pair" class="screen active" aria-label="Pair with Windows Cortana">
+  <section id="screen-pair" class="screen" aria-label="Pair with Windows Cortana">
     <div class="unsc-frame pair-frame">
       <header class="unsc-header">
         <div class="header-left">
@@ -55,7 +71,7 @@
       <div class="panel-divider"></div>
 
       <div class="pair-body">
-        <div class="section-tag">MOBILE LINK // PAIR PC</div>
+        <div class="section-tag">MOBILE LINK // PAIR PC</div><button id="btn-pair-back" class="unsc-btn unsc-btn-sm" type="button">‹ Terminal</button>
         <p class="pair-copy">Scan the QR code displayed under <strong>Pair Phone</strong> on your Windows Cortana app.</p>
 
         <button id="btn-scan-qr" class="unsc-btn unsc-btn-primary btn-block" type="button">
@@ -117,24 +133,22 @@
           </div>
         </div>
         <div class="status-badge">
-          <div class="orb-ring sm" id="status-orb" data-state="idle"><div class="orb-core"></div></div>
-          <span class="badge-label" id="status-text">READY</span>
+          <div class="orb-ring sm" id="status-orb" data-state="offline"><div class="orb-core"></div></div>
+          <span class="badge-label" id="status-text">OFFLINE</span>
         </div>
       </header>
 
       <nav class="hud-tabs" aria-label="Quick controls">
-        <button class="hud-tab active" type="button">Chat</button>
-        <button id="btn-chats" class="hud-tab" type="button">Chats</button>
+        <button id="btn-chats" class="hud-tab active" type="button">Chat ▾</button>
         <button id="btn-open-alarms" class="hud-tab" type="button">Alarms</button>
-        <button id="btn-refresh" class="hud-tab" type="button" title="Refresh conversation from PC">Refresh</button>
         <button id="btn-voice-toggle" class="hud-tab toggle-on" type="button" aria-pressed="true">Voice: ON</button>
+        <button id="btn-open-update" class="hud-tab" type="button">Update</button>
         <button id="btn-open-prefs" class="hud-tab" type="button">Settings</button>
-        <button id="btn-open-settings" class="hud-tab" type="button">Link</button>
       </nav>
 
       <main id="chat-log" class="console-log" aria-live="polite">
         <div id="empty-state" class="empty-state">
-          Mirrored directly to your Windows Cortana session.<br />
+          Your Cortana console.<br />
           Type below or tap Push to talk.
         </div>
       </main>
@@ -143,7 +157,7 @@
 
       <section class="composer-panel">
         <div class="composer-meta">
-          <span id="conn-label"><span class="conn-dot" id="conn-dot" data-conn="offline"></span> Connecting…</span>
+          <span id="conn-label"><span class="conn-dot" id="conn-dot" data-conn="offline"></span> Offline · local actions ready</span>
           <span id="voice-state">Voice · ready</span>
         </div>
 
@@ -158,13 +172,13 @@
 
       <footer class="telemetry-bar">
         <span id="telemetry-line1">Idle · mirrored to desktop</span>
-        <span id="telemetry-line2">Context: waiting for PC status…</span>
+        <span id="telemetry-line2">Local core ready</span><button id="btn-refresh" class="unsc-btn unsc-btn-sm telemetry-refresh" type="button">⟳ Refresh</button>
       </footer>
     </div>
   </section>
 
   <!-- LINK SHEET (Pairing, bridge & updates only) -->
-  <div id="settings-backdrop" class="sheet-backdrop hidden" aria-hidden="true">
+  <div id="settings-backdrop" class="sheet-backdrop hidden">
     <div class="unsc-frame sheet" role="dialog" aria-modal="true" aria-label="Mobile Link Status">
       <div class="sheet-head">
         <span class="section-tag">MOBILE LINK // STATUS</span>
@@ -173,10 +187,7 @@
       <div class="meta-row"><span>PAIRED PC</span><code id="meta-url">—</code></div>
       <div class="meta-row"><span>TOKEN</span><code id="meta-token">—</code></div>
       <div class="meta-row"><span>PC BRIDGE</span><span id="meta-version">—</span></div>
-      <div class="meta-row"><span>APP VERSION</span><span id="meta-app-version">v0.3.2</span></div>
-      <div class="meta-row"><span>UPDATE STATUS</span><span id="meta-update-status">Ready to check</span></div>
       <div class="sheet-actions">
-        <button id="btn-check-updates" class="unsc-btn btn-block" type="button">Check for updates</button>
         <button id="btn-reconnect" class="unsc-btn unsc-btn-primary btn-block" type="button">Reconnect Mirror</button>
         <a class="unsc-btn btn-block" href="https://play.google.com/store/apps/details?id=com.tailscale.ipn" target="_blank" rel="noopener noreferrer">Open Tailscale on Play Store</a>
         <button id="btn-unpair" class="unsc-btn unsc-btn-danger btn-block" type="button">Unpair &amp; Scan New QR</button>
@@ -184,8 +195,16 @@
     </div>
   </div>
 
+  <div id="update-backdrop" class="sheet-backdrop hidden">
+    <div class="unsc-frame sheet" role="dialog" aria-modal="true" aria-label="Cortana software updates">
+      <div class="sheet-head"><span class="section-tag">UPDATE // STABLE CHANNEL</span><button id="btn-close-update" class="unsc-btn unsc-btn-sm" type="button">Close</button></div>
+      <div class="meta-row"><span>APP VERSION</span><span id="meta-app-version">v0.3.3</span></div>
+      <div class="meta-row"><span>UPDATE STATUS</span><span id="meta-update-status">Ready to check</span></div>
+      <button id="btn-check-updates" class="unsc-btn unsc-btn-primary btn-block" type="button">Check for updates</button>
+    </div>
+  </div>
   <!-- SETTINGS SHEET (Phone controls, wake word & permissions) -->
-  <div id="prefs-backdrop" class="sheet-backdrop hidden" aria-hidden="true">
+  <div id="prefs-backdrop" class="sheet-backdrop hidden">
     <div class="unsc-frame sheet" role="dialog" aria-modal="true" aria-label="Cortana Settings">
       <div class="sheet-head">
         <span class="section-tag">SETTINGS // DEVICE</span>
@@ -230,34 +249,42 @@
         <button id="btn-perm-dnd" class="unsc-btn unsc-btn-sm" type="button">Manage</button>
       </div>
       <div class="sheet-actions">
+        <button id="btn-open-settings" class="unsc-btn btn-block" type="button">Mobile Link / Pairing ›</button>
+        <button id="btn-return-terminal" class="unsc-btn btn-block" type="button">Return to terminal</button>
         <button id="btn-retry-register" class="unsc-btn btn-block" type="button">Re-register Device Link</button>
       </div>
     </div>
   </div>
 
-  <!-- ALARMS SHEET (Native Cortana Alarm System) -->
-  <div id="alarms-backdrop" class="sheet-backdrop hidden" aria-hidden="true">
-    <div class="unsc-frame sheet" role="dialog" aria-modal="true" aria-label="Cortana Alarms">
-      <div class="sheet-head">
-        <span class="section-tag">ALARMS // NATIVE</span>
-        <button id="btn-close-alarms" class="unsc-btn unsc-btn-sm" type="button" aria-label="Close">Close</button>
-      </div>
-      <div id="alarms-perm-warn" class="error-banner hidden" role="status">
-        Exact alarm permission is denied. Enable it in Settings to schedule alarms.
-        <button id="btn-alarms-open-perm" class="unsc-btn unsc-btn-sm" type="button" style="margin-left:8px;">Allow</button>
-      </div>
-      <form id="alarm-add-form" class="alarm-add-form" autocomplete="off">
-        <div class="alarm-add-fields">
-          <input id="input-alarm-time" class="unsc-input" type="time" required />
-          <input id="input-alarm-label" class="unsc-input" type="text" maxlength="40" placeholder="Label (optional)" />
-        </div>
-        <button id="btn-add-alarm" class="unsc-btn unsc-btn-primary btn-block" type="submit">+ Add Alarm</button>
-      </form>
+  <!-- ALARMS // glass dashboard -->
+  <div id="alarms-backdrop" class="sheet-backdrop alarm-screen hidden">
+    <section class="unsc-frame sheet alarm-sheet" role="dialog" aria-modal="true" aria-label="Cortana Alarms">
+      <div class="sheet-head alarm-title"><button id="btn-close-alarms" class="unsc-btn unsc-btn-sm" type="button" aria-label="Back">‹</button><span class="section-tag">ALARMS <small>// CTN 2198-5</small></span><span class="alarm-glyph">◷</span></div>
+      <div id="alarms-perm-warn" class="error-banner hidden" role="status">Exact alarm permission is denied.<button id="btn-alarms-open-perm" class="unsc-btn unsc-btn-sm" type="button">Allow</button></div>
+      <div class="section-tag alarm-subtitle">UPCOMING ALARMS <span></span></div>
       <div id="alarms-error" class="chats-empty hidden" role="status"></div>
-      <div id="alarms-list" class="chats-list" style="margin-top:8px;"></div>
-    </div>
+      <div id="alarms-list" class="alarm-list"></div>
+      <button id="btn-add-alarm" class="alarm-fab" type="button" aria-label="Add alarm">+</button>
+    </section>
   </div>
 
+  <div id="alarm-editor" class="sheet-backdrop alarm-screen hidden">
+    <section class="unsc-frame sheet alarm-sheet editor-sheet" role="dialog" aria-modal="true" aria-label="Edit alarm">
+      <div class="sheet-head alarm-title"><button id="btn-editor-back" class="unsc-btn unsc-btn-sm" type="button" aria-label="Back">‹</button><span class="section-tag" id="alarm-editor-title">EDIT ALARM</span><button id="btn-delete-alarm" class="unsc-btn unsc-btn-sm" type="button">Delete</button></div>
+      <form id="alarm-add-form" class="alarm-editor-form" autocomplete="off">
+        <div class="editor-scroll">
+          <div class="alarm-time-hero"><span class="alarm-glyph">◷</span><input id="input-alarm-time" type="time" required aria-label="Alarm time"/><label class="switch-toggle"><input id="alarm-enabled" type="checkbox" checked aria-label="Enable alarm"><span></span></label></div>
+          <div class="editor-card"><div class="editor-row"><span>Next firing</span><strong id="alarm-next-preview">Next occurrence</strong></div></div>
+          <div class="editor-card"><label for="input-alarm-label">Label</label><input id="input-alarm-label" class="unsc-input" type="text" maxlength="80" placeholder="Wake Up" /></div>
+          <div class="editor-card"><div class="section-tag">Repeat on selected days of week</div><div id="alarm-days"></div><small>No days selected = next occurrence only.</small></div>
+          <div class="editor-card"><button id="btn-alarm-tone" class="unsc-btn btn-block" type="button">♪ <span id="alarm-tone-title">System alarm</span> ›</button><label class="editor-row">Alarm volume <input id="alarm-volume" type="range" min="1" max="100" value="100"><span id="alarm-volume-label">100%</span></label><label class="editor-row">Snooze <select id="alarm-snooze"><option value="1">1 min</option><option value="5" selected>5 min</option><option value="10">10 min</option><option value="15">15 min</option><option value="30">30 min</option><option value="60">60 min</option></select></label><label class="editor-row">Vibrate <input id="alarm-vibrate" type="checkbox" checked></label><small id="alarm-sound-summary">System sound · Snooze 5 min · Vibrates</small></div>
+          <div class="editor-card"><label class="editor-row">Open Spotify on alarm (optional)<input id="alarm-spotify" type="checkbox"></label><input id="alarm-spotify-uri" class="unsc-input" type="text" maxlength="80" placeholder="spotify:playlist:… or spotify:track:…" disabled><small>System alarm always rings offline. Spotify launch is best effort; playback is not guaranteed.</small></div>
+          <p id="editor-error" class="error-banner hidden" role="alert"></p>
+        </div>
+        <footer class="editor-actions"><button class="unsc-btn unsc-btn-primary" id="btn-save-alarm" type="submit">SAVE</button><button class="unsc-btn" id="btn-editor-cancel" type="button">CANCEL</button></footer>
+      </form>
+    </section>
+  </div>
 
   <div id="chats-backdrop" class="sheet-backdrop hidden" role="dialog" aria-modal="true" aria-label="Conversations">
     <div class="unsc-frame sheet">

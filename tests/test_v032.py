@@ -40,8 +40,8 @@ def test_wake_word_crash_fixes():
 
 
 def test_ui_split_and_version():
-    assert 'const APP_VERSION = "0.3.2";' in UPD
-    assert "v0.3.2" in HTML
+    assert re.search(r'const APP_VERSION = "0\.3\.[2-9]";', UPD)
+    assert re.search(r"v0\.3\.[2-9]", HTML)
     assert 'id="prefs-backdrop"' in HTML
     assert 'id="alarms-backdrop"' in HTML
     assert 'id="alarm-add-form"' in HTML
@@ -112,7 +112,8 @@ def test_java_brace_balance():
     for jf in sorted((ROOT / "native/src/com/cortana/mobile").glob("*.java")):
         txt = jf.read_text(encoding="utf-8")
         # strip simple strings/comments
-        cleaned = re.sub(r'//.*', '', txt)
+        cleaned = re.sub(r'"(?:\\.|[^"\\])*"', '""', txt)
+        cleaned = re.sub(r'//.*', '', cleaned)
         cleaned = re.sub(r'/\*[\s\S]*?\*/', '', cleaned)
         cleaned = re.sub(r'"(?:\\.|[^"\\])*"', '""', cleaned)
         cleaned = re.sub(r"'(?:\\.|[^'\\])*'", "''", cleaned)

@@ -30,6 +30,16 @@ jobs:
       - name: Install dependencies
         run: npm install
 
+      - name: Regression tests (native schedule, protocol, DOM and routing)
+        run: |
+          python3 -m pip install --quiet PyYAML
+          python3 tests/test_protocol_v1.py
+          python3 tests/test_offline_v031.py
+          python3 tests/test_v032.py
+          python3 tests/test_v033.py
+          npm run test:ui
+          for f in www/js/*.js; do node --check "$f"; done
+
       - name: Add Android platform & sync web assets
         run: |
           if [ ! -d "android" ]; then
@@ -61,7 +71,12 @@ jobs:
           pieces = sp.encode_as_pieces("HEY CORTANA")
           if not pieces:
               raise SystemExit("Empty BPE pieces for HEY CORTANA")
-          line = " ".join(pieces) + " @HEY CORTANA\n"
+          with open("android/app/src/main/assets/kws/tokens.txt", encoding="utf-8") as f:
+              known = {line.rsplit(maxsplit=1)[0] for line in f if line.strip()}
+          unknown = [piece for piece in pieces if piece not in known or piece == "<unk>"]
+          if unknown:
+              raise SystemExit(f"Invalid KWS tokens: {unknown!r}")
+          line = " ".join(pieces) + " @HEY_CORTANA\n"
           with open("android/app/src/main/assets/kws/keywords.txt", "w", encoding="utf-8") as f:
               f.write(line)
           print("Generated keywords.txt:", line.strip())
@@ -115,6 +130,7 @@ jobs:
           }
           for perm in [
               "android.permission.INTERNET",
+              "android.permission.ACCESS_NETWORK_STATE",
               "android.permission.CAMERA",
               "android.permission.RECORD_AUDIO",
               "android.permission.MODIFY_AUDIO_SETTINGS",
@@ -134,6 +150,12 @@ jobs:
                   el = ET.Element("uses-permission")
                   el.set(f"{ns}name", perm)
                   root.insert(0, el)
+
+          queries = root.find("queries")
+          if queries is None:
+              queries = ET.SubElement(root, "queries")
+          if not any(q.get(f"{ns}name") == "com.spotify.music" for q in queries.findall("package")):
+              ET.SubElement(queries, "package", {f"{ns}name": "com.spotify.music"})
 
           if app is not None:
               has_receiver = any(
@@ -205,6 +227,7 @@ jobs:
                       "android.intent.action.MY_PACKAGE_REPLACED",
                       "android.intent.action.TIME_SET",
                       "android.intent.action.TIMEZONE_CHANGED",
+                      "android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED",
                   ]:
                       a = ET.SubElement(bif, "action")
                       a.set(f"{ns}name", act)
@@ -575,10 +598,12 @@ jobs:
                   public static final String KEY_WAKE_WORD_ERROR = "wake_word_error";
 
                   private final Context context;
+                  private final java.lang.ref.WeakReference<MainActivity> activity;
                   private OfflineSttEngine offlineStt;
 
                   public WidgetBridge(Context context) {
                       this.context = context.getApplicationContext();
+                      this.activity = new java.lang.ref.WeakReference<>(context instanceof MainActivity ? (MainActivity) context : null);
                   }
 
                   private synchronized OfflineSttEngine getOfflineStt() {
@@ -747,6 +772,27 @@ jobs:
                   }
 
                   @JavascriptInterface
+                  public String saveAlarmJson(String json) { return CortanaAlarmStore.upsert(context, json); }
+
+                  @JavascriptInterface
+                  public String setAlarmEnabled(String id, boolean enabled) { return CortanaAlarmStore.setEnabled(context,id,enabled); }
+
+                  @JavascriptInterface
+                  public String skipNextAlarm(String id) { return CortanaAlarmStore.skipNext(context,id); }
+
+                  @JavascriptInterface
+                  public void chooseAlarmTone(String existing, String requestId) {
+                      MainActivity a = activity.get();
+                      if (a != null) a.runOnUiThread(() -> a.pickAlarmTone(existing, requestId));
+                  }
+
+                  @JavascriptInterface
+                  public String getAlarmToneSelection() {
+                      return context.getSharedPreferences(CortanaAlarmStore.PREFS, Context.MODE_PRIVATE)
+                          .getString("tone_picker_result", "{}");
+                  }
+
+                  @JavascriptInterface
                   public String scheduleAlarm(int hour, int minute, String label) {
                       org.json.JSONObject out = new org.json.JSONObject();
                       try {
@@ -798,7 +844,7 @@ jobs:
                           } else {
                               out.put("reply", "Couldn't run " + cmd.action + " locally (" + status + ").");
                           }
-                      } catch (Exception e) {
+                      } catch (Throwable e) {
                           try {
                               out.put("matched", true);
                               out.put("action", cmd.action);
@@ -1380,7 +1426,7 @@ jobs:
                           return;
                       }
 
-                      if (baseUrl.isEmpty() || token.isEmpty()) {
+                      if ((baseUrl.isEmpty() || token.isEmpty()) && !prefs.getBoolean(WidgetBridge.KEY_LOCAL_FAST_PATH, true)) {
                           CortanaVoiceWidget.updateAll(this, "Open app to pair", "PAIR");
                           stopForegroundAndSelf();
                           return;
@@ -1427,7 +1473,7 @@ jobs:
                           || n.equals("thanks cortana") || n.equals("thank you cortana") || n.equals("bye cortana");
                   }
 
-                  private byte[] captureFollowupWav() {
+                  private byte[] captureFollowupWav(long myTurn) {
                       int minBuf = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
                       int bufSize = Math.max(minBuf, SAMPLE_RATE);
                       AudioRecord rec = new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufSize);
@@ -1438,7 +1484,7 @@ jobs:
                           rec.startRecording();
                           long floorEnd = System.currentTimeMillis() + 250;
                           long floorSum = 0; int floorCount = 0;
-                          while (recording.get() && System.currentTimeMillis() < floorEnd) {
+                          while (recording.get() && !isCancelled(myTurn) && System.currentTimeMillis() < floorEnd) {
                               int r = rec.read(buf, 0, buf.length);
                               if (r > 1) {
                                   for (int i = 0; i + 1 < r; i += 2) {
@@ -1454,7 +1500,7 @@ jobs:
                           long speechStart = -1;
                           long lastLoud = -1;
                           long aboveMs = 0;
-                          while (recording.get() && (System.currentTimeMillis() - start) < MAX_RECORD_MS) {
+                          while (recording.get() && !isCancelled(myTurn) && (System.currentTimeMillis() - start) < MAX_RECORD_MS) {
                               int r = rec.read(buf, 0, buf.length);
                               if (r <= 1) continue;
                               int peak = 0;
@@ -1498,15 +1544,15 @@ jobs:
                               byte[] wav;
                               if (firstTurn) {
                                   firstTurn = false;
-                                  wav = captureWav();
+                                  wav = captureWav(myTurn);
                               } else {
                                   Thread.sleep(450);
                                   if (isCancelled(myTurn)) return;
                                   recording.set(true);
                                   setAnimatedState("listen", "Listening", "STOP");
                                   updateNotification("Follow-up listening...");
-                                  wav = captureFollowupWav();
-                                  recording.set(false);
+                                  wav = captureFollowupWav(myTurn);
+                                  if (turnSeq.get() == myTurn) recording.set(false);
                               }
                               if (isCancelled(myTurn)) return;
                               if (wav == null) {
@@ -1562,65 +1608,45 @@ jobs:
                       }
                   }
 
-                  private byte[] captureWav() {
-                      int minBuf = AudioRecord.getMinBufferSize(
-                          SAMPLE_RATE,
-                          AudioFormat.CHANNEL_IN_MONO,
-                          AudioFormat.ENCODING_PCM_16BIT
-                      );
-                      int bufSize = Math.max(minBuf, SAMPLE_RATE);
-                      AudioRecord recorder = new AudioRecord(
-                          MediaRecorder.AudioSource.VOICE_RECOGNITION,
-                          SAMPLE_RATE,
-                          AudioFormat.CHANNEL_IN_MONO,
-                          AudioFormat.ENCODING_PCM_16BIT,
-                          bufSize
-                      );
-                      if (recorder.getState() != AudioRecord.STATE_INITIALIZED) {
-                          recorder.release();
-                          return null;
-                      }
-
+                  private byte[] captureWav(long myTurn) {
+                      int minBuf = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
+                      AudioRecord rec = new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, SAMPLE_RATE,
+                          AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, Math.max(minBuf, SAMPLE_RATE));
+                      if (rec.getState() != AudioRecord.STATE_INITIALIZED) { rec.release(); return null; }
                       ByteArrayOutputStream pcm = new ByteArrayOutputStream();
-                      byte[] buf = new byte[4096];
-                      long start = System.currentTimeMillis();
-                      boolean heardSpeech = false;
+                      byte[] buf = new byte[2048];
+                      long start = android.os.SystemClock.elapsedRealtime(), lastLoud = -1;
+                      double floor = 120.0;
+                      int loudFrames = 0;
+                      boolean heard = false;
                       try {
-                          recorder.startRecording();
-                          while (recording.get() && (System.currentTimeMillis() - start) < MAX_RECORD_MS) {
-                              int read = recorder.read(buf, 0, buf.length);
-                              if (read > 0) {
-                                  pcm.write(buf, 0, read);
-                                  if (!heardSpeech) {
-                                      for (int i = 0; i + 1 < read; i += 2) {
-                                          short s = (short) ((buf[i] & 0xFF) | (buf[i + 1] << 8));
-                                          if (Math.abs((int) s) >= 600) { heardSpeech = true; break; }
-                                      }
+                          rec.startRecording();
+                          while (recording.get() && !isCancelled(myTurn) && android.os.SystemClock.elapsedRealtime() - start < MAX_RECORD_MS) {
+                              int n = rec.read(buf, 0, buf.length);
+                              long now = android.os.SystemClock.elapsedRealtime();
+                              if (n > 1) {
+                                  long sum = 0; int peak = 0;
+                                  for (int i = 0; i + 1 < n; i += 2) {
+                                      int a = Math.abs((int)(short)((buf[i] & 0xff) | (buf[i+1] << 8)));
+                                      sum += a; peak = Math.max(peak, a);
                                   }
+                                  double mean = sum / (double)(n / 2);
+                                  double threshold = Math.max(550, Math.min(2500, floor * 3.0));
+                                  boolean loud = peak >= threshold && mean >= Math.max(80, floor * 1.4);
+                                  if (loud) { loudFrames++; lastLoud = now; if (loudFrames >= 2) heard = true; }
+                                  else if (!heard) { loudFrames = 0; floor = floor * 0.92 + mean * 0.08; }
+                                  pcm.write(buf, 0, n);
                               }
-                              // Accidental-tap timeout: close cleanly after 5s if no speech is detected
-                              if (!heardSpeech && (System.currentTimeMillis() - start) >= 5000) {
-                                  break;
-                              }
+                              if (!heard && now - start >= 3500) break;
+                              if (heard && now - lastLoud >= 1300) break;
                           }
                       } finally {
-                          try { recorder.stop(); } catch (Exception ignored) {}
-                          recorder.release();
+                          if (turnSeq.get() == myTurn) recording.set(false);
+                          try { rec.stop(); } catch (Exception ignored) {}
+                          rec.release();
                       }
-                      if (!heardSpeech) {
-                          return new byte[0];
-                      }
-                      byte[] rawPcm = pcm.toByteArray();
-                      int maxAmp = 0;
-                      for (int i = 0; i + 1 < rawPcm.length; i += 2) {
-                          short s = (short) ((rawPcm[i] & 0xFF) | (rawPcm[i + 1] << 8));
-                          int a = Math.abs((int) s);
-                          if (a > maxAmp) maxAmp = a;
-                      }
-                      if (maxAmp < 80) {
-                          return new byte[0];
-                      }
-                      return wrapWav(rawPcm, SAMPLE_RATE, 1, 16);
+                      if (!heard) return new byte[0];
+                      return wrapWav(pcm.toByteArray(), SAMPLE_RATE, 1, 16);
                   }
 
                   private boolean isServerReachableBeforeSend(String baseUrl) {
@@ -2081,6 +2107,47 @@ jobs:
 
               public class MainActivity extends BridgeActivity {
                   private static final int REQ_MEDIA = 1001;
+                  private static final int REQ_ALARM_TONE = 1003;
+                  private String toneRequestId = "";
+
+                  public void pickAlarmTone(String existing, String requestId) {
+                      toneRequestId = requestId == null ? "" : requestId;
+                      try {
+                          Intent i = new Intent(android.media.RingtoneManager.ACTION_RINGTONE_PICKER);
+                          i.putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_TYPE, android.media.RingtoneManager.TYPE_ALARM);
+                          i.putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true);
+                          i.putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false);
+                          i.putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_EXISTING_URI,
+                              existing == null || existing.isEmpty() ? android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_ALARM) : Uri.parse(existing));
+                          startActivityForResult(i, REQ_ALARM_TONE);
+                      } catch (Exception e) { saveToneResult(null, false); }
+                  }
+
+                  private void saveToneResult(Uri uri, boolean selected) {
+                      try {
+                          org.json.JSONObject result = new org.json.JSONObject();
+                          result.put("requestId", toneRequestId); result.put("selected", selected);
+                          result.put("uri", uri == null ? "" : uri.toString());
+                          String title = "System alarm";
+                          if (uri != null) {
+                              android.media.Ringtone r = android.media.RingtoneManager.getRingtone(this, uri);
+                              if (r != null) title = r.getTitle(this);
+                          }
+                          result.put("title", title);
+                          getSharedPreferences(CortanaAlarmStore.PREFS, MODE_PRIVATE).edit()
+                              .putString("tone_picker_result", result.toString()).apply();
+                      } catch (Exception ignored) {}
+                  }
+
+                  @Override
+                  public void onActivityResult(int requestCode, int resultCode, Intent data) {
+                      super.onActivityResult(requestCode, resultCode, data);
+                      if (requestCode == REQ_ALARM_TONE) {
+                          Uri picked = data == null ? null : data.getParcelableExtra(android.media.RingtoneManager.EXTRA_RINGTONE_PICKED_URI);
+                          saveToneResult(picked, resultCode == RESULT_OK);
+                      }
+                  }
+
 
                   @Override
                   public void onCreate(Bundle savedInstanceState) {

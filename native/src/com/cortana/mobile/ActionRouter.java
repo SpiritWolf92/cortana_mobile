@@ -135,7 +135,7 @@ public class ActionRouter {
             case "flashlight.set": return handleFlashlightSet(args);
             case "volume.set": return handleVolumeSet(args);
             case "dnd.set": return handleDndSet(args);
-            case "app.open": return handleAppOpen(args);
+            case "app.open": return "spotify".equals(args.optString("app")) ? openSpotifyLocal() : handleAppOpen(args);
             case "reminder.set": return handleReminderSet(args);
             default: return "unsupported";
         }
@@ -228,6 +228,22 @@ public class ActionRouter {
             nm.setInterruptionFilter(desired);
             return nm.getCurrentInterruptionFilter() == desired ? "succeeded" : "failed";
         } catch (SecurityException se) {
+            return "denied";
+        } catch (Exception e) {
+            return "failed";
+        }
+    }
+
+    private String openSpotifyLocal() {
+        try {
+            Intent i = context.getPackageManager().getLaunchIntentForPackage("com.spotify.music");
+            if (i == null) return "unsupported";
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            context.startActivity(i);
+            return "succeeded";
+        } catch (android.content.ActivityNotFoundException e) {
+            return "unsupported";
+        } catch (SecurityException e) {
             return "denied";
         } catch (Exception e) {
             return "failed";
