@@ -30,6 +30,12 @@
     btnOpenSettings: $("btn-open-settings"),
     settingsBackdrop: $("settings-backdrop"),
     btnCloseSettings: $("btn-close-settings"),
+    btnOpenPrefs: $("btn-open-prefs"),
+    prefsBackdrop: $("prefs-backdrop"),
+    btnClosePrefs: $("btn-close-prefs"),
+    btnOpenAlarms: $("btn-open-alarms"),
+    alarmsBackdrop: $("alarms-backdrop"),
+    btnCloseAlarms: $("btn-close-alarms"),
     btnChats: $("btn-chats"),
     chatsBackdrop: $("chats-backdrop"),
     btnCloseChats: $("btn-close-chats"),
@@ -360,7 +366,10 @@
     }
   }
 
+  let v03RefreshUi = () => {};
+
   function handleAppResume() {
+    v03RefreshUi();
     if (!pairing || !el.screenChat.classList.contains("active")) return;
     refreshHttpStatus({ silent: true });
     syncHistory({ silent: true });
@@ -537,15 +546,60 @@
     el.scannerBox.classList.add("hidden");
   }
 
+  function blobToBase64(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        const result = String(reader.result || "");
+        const idx = result.indexOf(",");
+        resolve(idx >= 0 ? result.slice(idx + 1) : result);
+      };
+      reader.onerror = () => reject(reader.error || new Error("Failed to read audio"));
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  function isBrainReachable() {
+    return Boolean(httpReachable || (ws && ws.readyState === WebSocket.OPEN));
+  }
+
   async function sendText() {
     const text = el.chatInput.value.trim();
-    if (!text || !pairing || sending) return;
+    if (!text || sending) return;
     sending = true;
     el.chatInput.value = "";
     appendMessage("user", text);
+
+    // Local-first fast path: single execution authority per turn.
+    // A matched local command (succeeded, denied, or failed) MUST NEVER be retried through the server.
+    const wb = window.CortanaWidget;
+    if (wb && typeof wb.tryLocalCommand === "function") {
+      try {
+        const localRes = JSON.parse(wb.tryLocalCommand(text) || "{}");
+        if (localRes && localRes.matched) {
+          const replyText = localRes.reply || (localRes.status === "succeeded" ? "Done." : `Local action ${localRes.status || "failed"}.`);
+          appendMessage("assistant", replyText);
+          const msLabel = typeof localRes.latencyMs === "number" ? ` · ${localRes.latencyMs}ms` : "";
+          el.telemetry1.textContent = `Local · ${localRes.status || "done"}${msLabel}`;
+          sending = false;
+          setCortanaState("idle");
+          v03RefreshUi();
+          return;
+        }
+      } catch (_) {}
+    }
+
+    if (!pairing) {
+      appendMessage("assistant", "Not paired with a Windows Cortana PC. Local phone commands still work.");
+      sending = false;
+      setCortanaState("idle");
+      return;
+    }
+
     streamingNode = appendMessage("assistant", "");
     setCortanaState("thinking");
     el.telemetry1.textContent = "Thinking · routed through Windows Cortana…";
+    const srvStart = Date.now();
 
     try {
       const res = await api.sendChat(pairing.url, pairing.token, text, {
@@ -555,6 +609,10 @@
           el.chatLog.scrollTop = el.chatLog.scrollHeight;
         }
       });
+      const srvMs = Math.max(0, Date.now() - srvStart);
+      if (wb && typeof wb.recordServerLatency === "function") {
+        try { wb.recordServerLatency(srvMs); } catch (_) {}
+      }
       if (streamingNode && res.reply) streamingNode.body.textContent = res.reply;
       if (res.audioBase64) {
         if (streamingNode) {
@@ -568,6 +626,7 @@
         if (speakReplies) playBase64Wav(res.audioBase64);
       }
       el.telemetry1.textContent = "Ready · live two-way mirror active";
+      v03RefreshUi();
     } catch (err) {
       if (streamingNode) streamingNode.body.textContent = `[Connection error: ${err.message}]`;
       showToast(err.message);
@@ -579,20 +638,61 @@
   }
 
   async function toggleMic() {
-    if (!pairing) return;
     if (activeRecorder) {
       el.btnMic.classList.remove("recording");
       el.btnMic.textContent = "Push to talk";
-      el.voiceState.textContent = "Voice · transcribing on PC…";
+      el.voiceState.textContent = "Voice · checking offline command…";
       setCortanaState("thinking");
       try {
         const wav = await activeRecorder.stop();
         activeRecorder = null;
+
+        // Local-first offline transcription & command routing for in-app PTT.
+        // Single execution authority: if matched locally (even if denied/failed), NEVER retry on server.
+        const wb = window.CortanaWidget;
+        let offlineTranscript = "";
+        if (wb && typeof wb.tryLocalVoiceWav === "function") {
+          try {
+            const wavB64 = await blobToBase64(wav);
+            const localRes = JSON.parse(wb.tryLocalVoiceWav(wavB64) || "{}");
+            offlineTranscript = (localRes && localRes.transcript) ? String(localRes.transcript).trim() : "";
+            if (localRes && localRes.matched) {
+              if (offlineTranscript) appendMessage("user", offlineTranscript);
+              const replyText = localRes.reply || (localRes.status === "succeeded" ? "Done." : `Local action ${localRes.status || "failed"}.`);
+              appendMessage("assistant", replyText);
+              const msLabel = typeof localRes.latencyMs === "number" ? ` · ${localRes.latencyMs}ms` : "";
+              el.telemetry1.textContent = `Local voice · ${localRes.status || "done"}${msLabel}`;
+              el.voiceState.textContent = "Voice · ready";
+              v03RefreshUi();
+              return;
+            }
+          } catch (_) {}
+        }
+
+        if (!pairing || !isBrainReachable()) {
+          if (offlineTranscript) appendMessage("user", offlineTranscript);
+          appendMessage(
+            "assistant",
+            "Cortana's PC is unreachable right now. I can still handle alarms, timers, reminders, flashlight, volume, DND, and opening apps."
+          );
+          el.telemetry1.textContent = "Offline · local actions only";
+          el.voiceState.textContent = "Voice · ready";
+          return;
+        }
+
+        el.voiceState.textContent = "Voice · transcribing on PC…";
+        const srvStart = Date.now();
         const res = await api.sendVoiceWav(pairing.url, pairing.token, wav, { speak: speakReplies });
+        const srvMs = Math.max(0, Date.now() - srvStart);
+        if (wb && typeof wb.recordServerLatency === "function") {
+          try { wb.recordServerLatency(srvMs); } catch (_) {}
+        }
         if (res.transcript) appendMessage("user", res.transcript);
         if (res.reply) appendMessage("assistant", res.reply, res.audioBase64 || null);
         if (res.audioBase64 && speakReplies) playBase64Wav(res.audioBase64);
         else el.voiceState.textContent = "Voice · ready";
+        el.telemetry1.textContent = "Ready · live two-way mirror active";
+        v03RefreshUi();
       } catch (err) {
         showToast(err.message || "Voice upload failed");
         el.voiceState.textContent = "Voice · ready";
@@ -772,38 +872,95 @@
   if (pairing) enterChat();
   else switchScreen("pair");
 
-  // --- Mobile v0.3: Protocol v1 controls, Native Alarms & "Hey Cortana" wake word ---
+  // --- Mobile v0.3.2: Clean Settings/Alarms tabs, live perm badges, wake-word errors & auto-register ---
   function initV03Controls() {
     const tActions = document.getElementById("toggle-phone-actions");
     const tLoc = document.getElementById("toggle-location-opt-in");
+    const tFastPath = document.getElementById("toggle-local-fast-path");
     const tWake = document.getElementById("toggle-wake-word");
     const tMute = document.getElementById("toggle-mute");
     const dStatus = document.getElementById("meta-device-status");
+    const wStatus = document.getElementById("meta-wake-status");
     const btnAlarmPerm = document.getElementById("btn-perm-alarm");
     const btnDndPerm = document.getElementById("btn-perm-dnd");
+    const btnAlarmsOpenPerm = document.getElementById("btn-alarms-open-perm");
+    const badgeAlarm = document.getElementById("badge-perm-alarm");
+    const badgeDnd = document.getElementById("badge-perm-dnd");
+    const alarmsPermWarn = document.getElementById("alarms-perm-warn");
+    const btnRetryReg = document.getElementById("btn-retry-register");
     const alarmBanner = document.getElementById("alarm-banner");
     const alarmBannerText = document.getElementById("alarm-banner-text");
     const btnAlarmStop = document.getElementById("btn-alarm-stop");
     const btnAlarmSnooze = document.getElementById("btn-alarm-snooze");
     const alarmsList = document.getElementById("alarms-list");
+    const alarmAddForm = document.getElementById("alarm-add-form");
+    const inputAlarmTime = document.getElementById("input-alarm-time");
+    const inputAlarmLabel = document.getElementById("input-alarm-label");
+    const alarmsError = document.getElementById("alarms-error");
 
     const wb = window.CortanaWidget;
-    function refreshDeviceUi() {
+    let autoRegAttempted = false;
+
+    function setBadge(elBadge, allowed) {
+      if (!elBadge) return;
+      elBadge.textContent = allowed ? "Allowed" : "Denied";
+      elBadge.classList.toggle("allowed", Boolean(allowed));
+      elBadge.classList.toggle("denied", !allowed);
+    }
+
+    function showAlarmsError(msg) {
+      if (!alarmsError) return;
+      alarmsError.textContent = msg || "";
+      alarmsError.classList.toggle("hidden", !msg);
+    }
+
+    function refreshDeviceUi({ tryAutoRegister = false } = {}) {
       if (!wb || typeof wb.getDeviceStateJson !== "function") {
         if (dStatus) dStatus.textContent = "Browser mock";
+        if (wStatus) wStatus.textContent = "Browser mock";
         return;
       }
       try {
         const st = JSON.parse(wb.getDeviceStateJson() || "{}");
         if (tActions) tActions.checked = !!st.phoneActionsEnabled;
         if (tLoc) tLoc.checked = !!st.locationOptIn;
+        if (tFastPath) tFastPath.checked = st.localFastPathEnabled !== false;
         if (tWake) tWake.checked = !!st.wakeWordEnabled;
         if (tMute) tMute.checked = !!st.muted;
+
+        setBadge(badgeAlarm, !!st.exactAlarmAllowed);
+        setBadge(badgeDnd, !!st.dndAllowed);
+        if (alarmsPermWarn) alarmsPermWarn.classList.toggle("hidden", !!st.exactAlarmAllowed);
+
+        if (wStatus) {
+          const wsCode = st.wakeWordStatus || (st.wakeWordEnabled ? "listening" : "stopped");
+          if (st.wakeWordError) {
+            wStatus.textContent = `${wsCode}: ${st.wakeWordError}`;
+          } else if (wsCode === "listening") {
+            wStatus.textContent = "Listening";
+          } else if (wsCode === "starting") {
+            wStatus.textContent = "Starting…";
+          } else if (wsCode === "muted") {
+            wStatus.textContent = "Muted";
+          } else {
+            wStatus.textContent = "Off";
+          }
+        }
+
         if (dStatus) {
           if (!st.phoneActionsEnabled) dStatus.textContent = "Off";
           else if (st.registered) dStatus.textContent = `Registered (${(st.actions || []).length} actions)`;
-          else dStatus.textContent = st.lastError ? `Pending (${st.lastError})` : "Not registered";
+          else dStatus.textContent = st.lastError ? `Error (${st.lastError})` : "Not registered";
         }
+
+        if (tryAutoRegister && st.phoneActionsEnabled && !st.registered && pairing && !autoRegAttempted) {
+          if (typeof wb.registerDeviceAsync === "function") {
+            autoRegAttempted = true;
+            wb.registerDeviceAsync();
+            setTimeout(() => refreshDeviceUi({ tryAutoRegister: false }), 1200);
+          }
+        }
+
         const latEl = document.getElementById("meta-latency-status");
         if (latEl) {
           const lm = st.lastLocalLatencyMs >= 0 ? `${st.lastLocalLatencyMs}ms` : "—";
@@ -815,9 +972,13 @@
     }
 
     function refreshAlarmsUi() {
-      if (!wb || typeof wb.listAlarmsJson !== "function") return;
+      if (!wb || typeof wb.listAlarmsJson !== "function") {
+        if (alarmsList) alarmsList.innerHTML = '<div class="chats-empty">Native alarms run inside the Android APK.</div>';
+        return;
+      }
       try {
         const data = JSON.parse(wb.listAlarmsJson() || "{}");
+        if (alarmsPermWarn) alarmsPermWarn.classList.toggle("hidden", !!data.exactAllowed);
         if (alarmBanner && alarmBannerText) {
           if (data.ringingId) {
             alarmBannerText.textContent = `ALARM // ${data.ringingLabel || "Cortana Alarm"}`;
@@ -829,11 +990,18 @@
         if (alarmsList) {
           const active = (data.alarms || []).filter((a) => a && a.enabled);
           alarmsList.innerHTML = "";
+          if (active.length === 0) {
+            alarmsList.innerHTML = '<div class="chats-empty">No active Cortana alarms.</div>';
+            return;
+          }
           for (const a of active) {
             const row = document.createElement("div");
             row.className = "meta-row";
             const label = document.createElement("span");
-            label.textContent = a.label || `${String(a.hour).padStart(2, "0")}:${String(a.minute).padStart(2, "0")}`;
+            const timeStr = (a.hour >= 0 && a.minute >= 0)
+              ? `${String(a.hour).padStart(2, "0")}:${String(a.minute).padStart(2, "0")}`
+              : "Snooze";
+            label.textContent = a.label ? `${timeStr} — ${a.label}` : timeStr;
             const btn = document.createElement("button");
             btn.className = "unsc-btn unsc-btn-sm";
             btn.type = "button";
@@ -850,25 +1018,99 @@
       } catch (_) {}
     }
 
+    v03RefreshUi = () => {
+      refreshDeviceUi({ tryAutoRegister: false });
+      refreshAlarmsUi();
+    };
+
+    if (el.btnOpenPrefs && el.prefsBackdrop) {
+      el.btnOpenPrefs.addEventListener("click", () => {
+        autoRegAttempted = false;
+        refreshDeviceUi({ tryAutoRegister: true });
+        el.prefsBackdrop.classList.remove("hidden");
+      });
+    }
+    if (el.btnClosePrefs && el.prefsBackdrop) {
+      el.btnClosePrefs.addEventListener("click", () => el.prefsBackdrop.classList.add("hidden"));
+    }
+
+    if (el.btnOpenAlarms && el.alarmsBackdrop) {
+      el.btnOpenAlarms.addEventListener("click", () => {
+        showAlarmsError("");
+        refreshDeviceUi({ tryAutoRegister: false });
+        refreshAlarmsUi();
+        el.alarmsBackdrop.classList.remove("hidden");
+      });
+    }
+    if (el.btnCloseAlarms && el.alarmsBackdrop) {
+      el.btnCloseAlarms.addEventListener("click", () => el.alarmsBackdrop.classList.add("hidden"));
+    }
+
+    if (alarmAddForm && inputAlarmTime) {
+      alarmAddForm.addEventListener("submit", (e) => {
+        e.preventDefault();
+        showAlarmsError("");
+        const val = String(inputAlarmTime.value || "").trim();
+        const m = val.match(/^(\d{1,2}):(\d{2})$/);
+        if (!m) {
+          showAlarmsError("Pick a valid alarm time.");
+          return;
+        }
+        const hour = parseInt(m[1], 10);
+        const minute = parseInt(m[2], 10);
+        const label = inputAlarmLabel ? inputAlarmLabel.value.trim() : "";
+        if (!wb || typeof wb.scheduleAlarm !== "function") {
+          showAlarmsError("Native alarms require the Android APK.");
+          return;
+        }
+        try {
+          const res = JSON.parse(wb.scheduleAlarm(hour, minute, label) || "{}");
+          if (res.status === "succeeded") {
+            if (inputAlarmLabel) inputAlarmLabel.value = "";
+            showToast(`Alarm set for ${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`);
+            refreshAlarmsUi();
+          } else {
+            showAlarmsError(res.error || `Could not set alarm (${res.status || "failed"}).`);
+          }
+        } catch (err) {
+          showAlarmsError("Could not schedule alarm.");
+        }
+      });
+    }
+
     if (tActions) tActions.addEventListener("change", () => {
       if (wb && typeof wb.setPhoneActionsEnabled === "function") wb.setPhoneActionsEnabled(tActions.checked);
-      setTimeout(refreshDeviceUi, 600);
+      setTimeout(() => refreshDeviceUi({ tryAutoRegister: false }), 700);
     });
     if (tLoc) tLoc.addEventListener("change", () => {
       if (wb && typeof wb.setLocationOptIn === "function") wb.setLocationOptIn(tLoc.checked, "");
       refreshDeviceUi();
     });
+    if (tFastPath) tFastPath.addEventListener("change", () => {
+      if (wb && typeof wb.setLocalFastPathEnabled === "function") wb.setLocalFastPathEnabled(tFastPath.checked);
+      refreshDeviceUi();
+    });
     if (tWake) tWake.addEventListener("change", () => {
       if (wb && typeof wb.setWakeWordEnabled === "function") wb.setWakeWordEnabled(tWake.checked);
       refreshDeviceUi();
+      setTimeout(refreshDeviceUi, 1000);
+      setTimeout(refreshDeviceUi, 2500);
     });
     if (tMute) tMute.addEventListener("change", () => {
       if (wb && typeof wb.setMuted === "function") wb.setMuted(tMute.checked);
       refreshDeviceUi();
     });
-    if (btnAlarmPerm) btnAlarmPerm.addEventListener("click", () => {
-      if (wb && typeof wb.requestExactAlarmPermission === "function") wb.requestExactAlarmPermission();
+    if (btnRetryReg) btnRetryReg.addEventListener("click", () => {
+      if (wb && typeof wb.registerDeviceAsync === "function") {
+        wb.registerDeviceAsync();
+        setTimeout(refreshDeviceUi, 900);
+      }
     });
+    const openAlarmPerm = () => {
+      if (wb && typeof wb.requestExactAlarmPermission === "function") wb.requestExactAlarmPermission();
+    };
+    if (btnAlarmPerm) btnAlarmPerm.addEventListener("click", openAlarmPerm);
+    if (btnAlarmsOpenPerm) btnAlarmsOpenPerm.addEventListener("click", openAlarmPerm);
     if (btnDndPerm) btnDndPerm.addEventListener("click", () => {
       if (wb && typeof wb.requestDndPermission === "function") wb.requestDndPermission();
     });
@@ -881,7 +1123,7 @@
       refreshAlarmsUi();
     });
 
-    refreshDeviceUi();
+    refreshDeviceUi({ tryAutoRegister: true });
     refreshAlarmsUi();
     setInterval(refreshAlarmsUi, 2000);
   }

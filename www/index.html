@@ -123,10 +123,12 @@
       </header>
 
       <nav class="hud-tabs" aria-label="Quick controls">
-        <button class="hud-tab active" type="button">Conversation</button>
+        <button class="hud-tab active" type="button">Chat</button>
         <button id="btn-chats" class="hud-tab" type="button">Chats</button>
-          <button id="btn-refresh" class="hud-tab" type="button" title="Refresh conversation from PC">Refresh</button>
+        <button id="btn-open-alarms" class="hud-tab" type="button">Alarms</button>
+        <button id="btn-refresh" class="hud-tab" type="button" title="Refresh conversation from PC">Refresh</button>
         <button id="btn-voice-toggle" class="hud-tab toggle-on" type="button" aria-pressed="true">Voice: ON</button>
+        <button id="btn-open-prefs" class="hud-tab" type="button">Settings</button>
         <button id="btn-open-settings" class="hud-tab" type="button">Link</button>
       </nav>
 
@@ -161,9 +163,9 @@
     </div>
   </section>
 
-  <!-- LINK / SETTINGS SHEET -->
+  <!-- LINK SHEET (Pairing, bridge & updates only) -->
   <div id="settings-backdrop" class="sheet-backdrop hidden" aria-hidden="true">
-    <div class="unsc-frame sheet" role="dialog" aria-modal="true" aria-label="Mobile Link Settings">
+    <div class="unsc-frame sheet" role="dialog" aria-modal="true" aria-label="Mobile Link Status">
       <div class="sheet-head">
         <span class="section-tag">MOBILE LINK // STATUS</span>
         <button id="btn-close-settings" class="unsc-btn unsc-btn-sm" type="button" aria-label="Close">Close</button>
@@ -171,38 +173,88 @@
       <div class="meta-row"><span>PAIRED PC</span><code id="meta-url">—</code></div>
       <div class="meta-row"><span>TOKEN</span><code id="meta-token">—</code></div>
       <div class="meta-row"><span>PC BRIDGE</span><span id="meta-version">—</span></div>
-      <div class="meta-row"><span>APP VERSION</span><span id="meta-app-version">v0.3.1</span></div>
+      <div class="meta-row"><span>APP VERSION</span><span id="meta-app-version">v0.3.2</span></div>
       <div class="meta-row"><span>UPDATE STATUS</span><span id="meta-update-status">Ready to check</span></div>
-      <div class="section-tag" style="margin-top:14px;">ALEXA KILLER v0.3</div>
-      <label class="toggle-row" style="display:flex;justify-content:space-between;align-items:center;margin:8px 0;font-size:12px;">
-        <span>Phone actions (opt-in)</span>
-        <input id="toggle-phone-actions" type="checkbox" />
-      </label>
-      <label class="toggle-row" style="display:flex;justify-content:space-between;align-items:center;margin:8px 0;font-size:12px;">
-        <span>City-level location (no GPS coords)</span>
-        <input id="toggle-location-opt-in" type="checkbox" />
-      </label>
-      <label class="toggle-row" style="display:flex;justify-content:space-between;align-items:center;margin:8px 0;font-size:12px;">
-        <span>Wake word: "Hey Cortana"</span>
-        <input id="toggle-wake-word" type="checkbox" />
-      </label>
-      <label class="toggle-row" style="display:flex;justify-content:space-between;align-items:center;margin:8px 0;font-size:12px;">
-        <span>Mute microphone / wake word</span>
-        <input id="toggle-mute" type="checkbox" />
-      </label>
-      <div class="meta-row"><span>DEVICE LINK</span><span id="meta-device-status">Off</span></div>
-      <div class="meta-row"><span>LATENCY (LOCAL / SRV)</span><span id="meta-latency-status">—</span></div>
-      <div class="sheet-actions" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px;">
-        <button id="btn-perm-alarm" class="unsc-btn unsc-btn-sm" type="button">Alarm Perm</button>
-        <button id="btn-perm-dnd" class="unsc-btn unsc-btn-sm" type="button">DND Perm</button>
-      </div>
-      <div id="alarms-list" class="chats-list" style="margin-top:8px;"></div>
       <div class="sheet-actions">
         <button id="btn-check-updates" class="unsc-btn btn-block" type="button">Check for updates</button>
         <button id="btn-reconnect" class="unsc-btn unsc-btn-primary btn-block" type="button">Reconnect Mirror</button>
         <a class="unsc-btn btn-block" href="https://play.google.com/store/apps/details?id=com.tailscale.ipn" target="_blank" rel="noopener noreferrer">Open Tailscale on Play Store</a>
         <button id="btn-unpair" class="unsc-btn unsc-btn-danger btn-block" type="button">Unpair &amp; Scan New QR</button>
       </div>
+    </div>
+  </div>
+
+  <!-- SETTINGS SHEET (Phone controls, wake word & permissions) -->
+  <div id="prefs-backdrop" class="sheet-backdrop hidden" aria-hidden="true">
+    <div class="unsc-frame sheet" role="dialog" aria-modal="true" aria-label="Cortana Settings">
+      <div class="sheet-head">
+        <span class="section-tag">SETTINGS // DEVICE</span>
+        <button id="btn-close-prefs" class="unsc-btn unsc-btn-sm" type="button" aria-label="Close">Close</button>
+      </div>
+      <label class="toggle-row">
+        <span>Phone actions (opt-in)</span>
+        <input id="toggle-phone-actions" type="checkbox" />
+      </label>
+      <label class="toggle-row">
+        <span>City-level location (no GPS coords)</span>
+        <input id="toggle-location-opt-in" type="checkbox" />
+      </label>
+      <label class="toggle-row">
+        <span>Local fast path (on-device commands)</span>
+        <input id="toggle-local-fast-path" type="checkbox" checked />
+      </label>
+      <label class="toggle-row">
+        <span>Wake word: "Hey Cortana"</span>
+        <input id="toggle-wake-word" type="checkbox" />
+      </label>
+      <div class="meta-row"><span>WAKE WORD</span><span id="meta-wake-status">Off</span></div>
+      <label class="toggle-row">
+        <span>Mute microphone / wake word</span>
+        <input id="toggle-mute" type="checkbox" />
+      </label>
+      <div class="meta-row"><span>DEVICE LINK</span><span id="meta-device-status">Off</span></div>
+      <div class="meta-row"><span>LATENCY (LOCAL / SRV)</span><span id="meta-latency-status">—</span></div>
+      <div class="section-tag" style="margin-top:12px;">ANDROID PERMISSIONS</div>
+      <div class="perm-row">
+        <div class="perm-label">
+          <span>Alarms &amp; reminders</span>
+          <span id="badge-perm-alarm" class="perm-badge denied">Denied</span>
+        </div>
+        <button id="btn-perm-alarm" class="unsc-btn unsc-btn-sm" type="button">Manage</button>
+      </div>
+      <div class="perm-row">
+        <div class="perm-label">
+          <span>Do Not Disturb access</span>
+          <span id="badge-perm-dnd" class="perm-badge denied">Denied</span>
+        </div>
+        <button id="btn-perm-dnd" class="unsc-btn unsc-btn-sm" type="button">Manage</button>
+      </div>
+      <div class="sheet-actions">
+        <button id="btn-retry-register" class="unsc-btn btn-block" type="button">Re-register Device Link</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ALARMS SHEET (Native Cortana Alarm System) -->
+  <div id="alarms-backdrop" class="sheet-backdrop hidden" aria-hidden="true">
+    <div class="unsc-frame sheet" role="dialog" aria-modal="true" aria-label="Cortana Alarms">
+      <div class="sheet-head">
+        <span class="section-tag">ALARMS // NATIVE</span>
+        <button id="btn-close-alarms" class="unsc-btn unsc-btn-sm" type="button" aria-label="Close">Close</button>
+      </div>
+      <div id="alarms-perm-warn" class="error-banner hidden" role="status">
+        Exact alarm permission is denied. Enable it in Settings to schedule alarms.
+        <button id="btn-alarms-open-perm" class="unsc-btn unsc-btn-sm" type="button" style="margin-left:8px;">Allow</button>
+      </div>
+      <form id="alarm-add-form" class="alarm-add-form" autocomplete="off">
+        <div class="alarm-add-fields">
+          <input id="input-alarm-time" class="unsc-input" type="time" required />
+          <input id="input-alarm-label" class="unsc-input" type="text" maxlength="40" placeholder="Label (optional)" />
+        </div>
+        <button id="btn-add-alarm" class="unsc-btn unsc-btn-primary btn-block" type="submit">+ Add Alarm</button>
+      </form>
+      <div id="alarms-error" class="chats-empty hidden" role="status"></div>
+      <div id="alarms-list" class="chats-list" style="margin-top:8px;"></div>
     </div>
   </div>
 

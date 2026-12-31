@@ -40,6 +40,7 @@ public class WakeWordDetector {
     private final AtomicBoolean muted = new AtomicBoolean(false);
     private volatile long suppressUntilMs = 0L;
     private volatile String lastStatus = "stopped";
+    private volatile String lastError = "";
     private Thread thread;
     private KeywordSpotter spotter;
 
@@ -54,6 +55,10 @@ public class WakeWordDetector {
 
     public String getStatus() {
         return lastStatus;
+    }
+
+    public String getLastError() {
+        return lastError;
     }
 
     public void setMuted(boolean isMuted) {
@@ -77,15 +82,20 @@ public class WakeWordDetector {
         if (running.get()) return true;
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO)
                 != PackageManager.PERMISSION_GRANTED) {
+            lastError = "Microphone permission required";
             updateStatus("mic_denied");
             return false;
         }
         if (spotter == null) {
             if (!initSpotter()) {
+                if (lastError == null || lastError.isEmpty()) {
+                    lastError = "Wake-word model failed to initialize";
+                }
                 updateStatus("model_unavailable");
                 return false;
             }
         }
+        lastError = "";
         running.set(true);
         updateStatus(muted.get() ? "muted" : "listening");
         thread = new Thread(this::loop, "CortanaWakeWord");
@@ -139,6 +149,8 @@ public class WakeWordDetector {
             return true;
         } catch (Throwable t) {
             spotter = null;
+            String msg = t.getMessage();
+            lastError = t.getClass().getSimpleName() + (msg != null && !msg.isEmpty() ? ": " + msg : "");
             return false;
         }
     }
@@ -185,6 +197,7 @@ public class WakeWordDetector {
                         continue;
                     }
                     recorder.startRecording();
+                    lastError = "";
                     updateStatus("listening");
                 }
 
@@ -214,6 +227,8 @@ public class WakeWordDetector {
                 }
             }
         } catch (Throwable t) {
+            String msg = t.getMessage();
+            lastError = t.getClass().getSimpleName() + (msg != null && !msg.isEmpty() ? ": " + msg : "");
             updateStatus("error");
         } finally {
             if (recorder != null) {

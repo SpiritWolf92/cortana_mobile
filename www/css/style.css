@@ -480,3 +480,73 @@ html, body {
   color: rgba(179, 229, 252, 0.75);
   font-size: 0.85rem;
 }
+
+/* v0.3.2: Scrollable tab bar + Settings/Alarms controls */
+.hud-tabs {
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.hud-tabs::-webkit-scrollbar { display: none; }
+.hud-tab {
+  white-space: nowrap;
+  flex-shrink: 0;
+  padding: 8px 10px;
+}
+.toggle-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin: 8px 0;
+  font-size: 12px;
+  gap: 8px;
+}
+.perm-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border-dim);
+  background: rgba(7, 32, 44, 0.65);
+}
+.perm-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  flex-wrap: wrap;
+}
+.perm-badge {
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 2px 6px;
+  border-radius: 2px;
+  font-weight: 700;
+}
+.perm-badge.allowed {
+  background: rgba(34, 197, 94, 0.18);
+  color: #6ee7b7;
+  border: 1px solid rgba(34, 197, 94, 0.5);
+}
+.perm-badge.denied {
+  background: rgba(217, 76, 95, 0.18);
+  color: #fda4af;
+  border: 1px solid rgba(217, 76, 95, 0.5);
+}
+.alarm-add-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+.alarm-add-fields {
+  display: flex;
+  gap: 8px;
+}
+.alarm-add-fields #input-alarm-time {
+  width: 125px;
+  flex-shrink: 0;
+}
