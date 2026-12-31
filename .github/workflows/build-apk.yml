@@ -37,10 +37,11 @@ jobs:
           fi
           npx cap sync android
 
-      - name: Inject Android permissions, cleartext HTTP, external APK links, and WebView mic grant
+      - name: Inject Android permissions, widget, foreground voice service, and MainActivity
         run: |
           python3 - << 'PY'
           import os
+          import textwrap
           import xml.etree.ElementTree as ET
 
           manifest_path = "android/app/src/main/AndroidManifest.xml"
@@ -62,133 +63,679 @@ jobs:
               "android.permission.CAMERA",
               "android.permission.RECORD_AUDIO",
               "android.permission.MODIFY_AUDIO_SETTINGS",
+              "android.permission.FOREGROUND_SERVICE",
+              "android.permission.FOREGROUND_SERVICE_MICROPHONE",
+              "android.permission.POST_NOTIFICATIONS",
           ]:
               if perm not in existing:
                   el = ET.Element("uses-permission")
                   el.set(f"{ns}name", perm)
                   root.insert(0, el)
 
+          if app is not None:
+              has_receiver = any(
+                  r.attrib.get(f"{ns}name") == ".CortanaVoiceWidget"
+                  for r in app.findall("receiver")
+              )
+              if not has_receiver:
+                  receiver = ET.SubElement(app, "receiver")
+                  receiver.set(f"{ns}name", ".CortanaVoiceWidget")
+                  receiver.set(f"{ns}exported", "true")
+                  intent_filter = ET.SubElement(receiver, "intent-filter")
+                  action = ET.SubElement(intent_filter, "action")
+                  action.set(f"{ns}name", "android.appwidget.action.APPWIDGET_UPDATE")
+                  meta = ET.SubElement(receiver, "meta-data")
+                  meta.set(f"{ns}name", "android.appwidget.provider")
+                  meta.set(f"{ns}resource", "@xml/cortana_voice_widget_info")
+
+              has_service = any(
+                  s.attrib.get(f"{ns}name") == ".CortanaVoiceService"
+                  for s in app.findall("service")
+              )
+              if not has_service:
+                  service = ET.SubElement(app, "service")
+                  service.set(f"{ns}name", ".CortanaVoiceService")
+                  service.set(f"{ns}exported", "false")
+                  service.set(f"{ns}foregroundServiceType", "microphone")
+
           tree.write(manifest_path, encoding="utf-8", xml_declaration=True)
 
-          # Write MainActivity.java:
-          #  1) Explicitly grant WebView mic/camera capture when app holds OS permission.
-          #  2) Open external links (GitHub APK downloads, Play Store) in system browser / app.
-          main_activity_path = "android/app/src/main/java/com/cortana/mobile/MainActivity.java"
-          os.makedirs(os.path.dirname(main_activity_path), exist_ok=True)
-          main_activity_java = """package com.cortana.mobile;
+          # Widget resources
+          res_base = "android/app/src/main/res"
+          for sub in ["xml", "layout", "drawable"]:
+              os.makedirs(os.path.join(res_base, sub), exist_ok=True)
 
-          import android.Manifest;
-          import android.content.Intent;
-          import android.content.pm.PackageManager;
-          import android.net.Uri;
-          import android.os.Bundle;
-          import android.webkit.DownloadListener;
-          import android.webkit.PermissionRequest;
-          import android.webkit.WebResourceRequest;
-          import android.webkit.WebSettings;
-          import android.webkit.WebView;
-          import androidx.core.app.ActivityCompat;
-          import androidx.core.content.ContextCompat;
-          import com.getcapacitor.BridgeActivity;
-          import com.getcapacitor.BridgeWebChromeClient;
-          import com.getcapacitor.BridgeWebViewClient;
-          import java.util.ArrayList;
-          import java.util.List;
+          with open(os.path.join(res_base, "drawable/cortana_widget_bg.xml"), "w", encoding="utf-8") as f:
+              f.write(textwrap.dedent("""\
+              <?xml version="1.0" encoding="utf-8"?>
+              <shape xmlns:android="http://schemas.android.com/apk/res/android"
+                  android:shape="rectangle">
+                  <solid android:color="#E6061321" />
+                  <stroke android:width="2dp" android:color="#FF29B6F6" />
+                  <corners android:radius="20dp" />
+              </shape>
+              """))
 
-          public class MainActivity extends BridgeActivity {
-              private static final int REQ_MEDIA = 1001;
+          with open(os.path.join(res_base, "layout/cortana_voice_widget.xml"), "w", encoding="utf-8") as f:
+              f.write(textwrap.dedent("""\
+              <?xml version="1.0" encoding="utf-8"?>
+              <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+                  android:id="@+id/widget_root"
+                  android:layout_width="match_parent"
+                  android:layout_height="match_parent"
+                  android:background="@drawable/cortana_widget_bg"
+                  android:gravity="center_vertical"
+                  android:orientation="horizontal"
+                  android:padding="12dp">
 
-              @Override
-              public void onCreate(Bundle savedInstanceState) {
-                  super.onCreate(savedInstanceState);
-                  requestMissingMediaPermissions();
+                  <LinearLayout
+                      android:layout_width="0dp"
+                      android:layout_height="wrap_content"
+                      android:layout_weight="1"
+                      android:orientation="vertical">
 
-                  WebView webView = getBridge().getWebView();
-                  if (webView != null) {
-                      WebSettings settings = webView.getSettings();
-                      settings.setMediaPlaybackRequiresUserGesture(false);
-                      settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+                      <TextView
+                          android:id="@+id/widget_title"
+                          android:layout_width="wrap_content"
+                          android:layout_height="wrap_content"
+                          android:text="CORTANA"
+                          android:textColor="#FF4FC3F7"
+                          android:textSize="13sp"
+                          android:textStyle="bold" />
 
-                      // Route APK / file downloads straight to the Android system browser.
-                      webView.setDownloadListener(new DownloadListener() {
-                          @Override
-                          public void onDownloadStart(String url, String userAgent, String contentDisposition, String mimetype, long contentLength) {
-                              openExternal(url);
+                      <TextView
+                          android:id="@+id/widget_status"
+                          android:layout_width="wrap_content"
+                          android:layout_height="wrap_content"
+                          android:ellipsize="end"
+                          android:maxLines="1"
+                          android:text="Tap to talk"
+                          android:textColor="#FFE1F5FE"
+                          android:textSize="11sp" />
+                  </LinearLayout>
+
+                  <TextView
+                      android:id="@+id/widget_mic_label"
+                      android:layout_width="wrap_content"
+                      android:layout_height="wrap_content"
+                      android:background="#3329B6F6"
+                      android:paddingLeft="10dp"
+                      android:paddingTop="6dp"
+                      android:paddingRight="10dp"
+                      android:paddingBottom="6dp"
+                      android:text="MIC"
+                      android:textColor="#FFFFFFFF"
+                      android:textSize="11sp"
+                      android:textStyle="bold" />
+              </LinearLayout>
+              """))
+
+          with open(os.path.join(res_base, "xml/cortana_voice_widget_info.xml"), "w", encoding="utf-8") as f:
+              f.write(textwrap.dedent("""\
+              <?xml version="1.0" encoding="utf-8"?>
+              <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+                  android:initialLayout="@layout/cortana_voice_widget"
+                  android:minWidth="140dp"
+                  android:minHeight="48dp"
+                  android:resizeMode="horizontal|vertical"
+                  android:updatePeriodMillis="0"
+                  android:widgetCategory="home_screen" />
+              """))
+
+          pkg_dir = "android/app/src/main/java/com/cortana/mobile"
+          os.makedirs(pkg_dir, exist_ok=True)
+
+          # WidgetBridge.java: persists pairing URL/token/speak into SharedPreferences for the background widget.
+          with open(os.path.join(pkg_dir, "WidgetBridge.java"), "w", encoding="utf-8") as f:
+              f.write(textwrap.dedent("""\
+              package com.cortana.mobile;
+
+              import android.content.Context;
+              import android.content.SharedPreferences;
+              import android.webkit.JavascriptInterface;
+
+              public class WidgetBridge {
+                  public static final String PREFS_NAME = "cortana_widget";
+                  public static final String KEY_URL = "url";
+                  public static final String KEY_TOKEN = "token";
+                  public static final String KEY_SPEAK = "speak";
+
+                  private final Context context;
+
+                  public WidgetBridge(Context context) {
+                      this.context = context.getApplicationContext();
+                  }
+
+                  @JavascriptInterface
+                  public void saveConfig(String url, String token, boolean speak) {
+                      SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                      prefs.edit()
+                          .putString(KEY_URL, url == null ? "" : url.trim())
+                          .putString(KEY_TOKEN, token == null ? "" : token.trim())
+                          .putBoolean(KEY_SPEAK, speak)
+                          .apply();
+                  }
+              }
+              """))
+
+          # CortanaVoiceWidget.java: home-screen widget provider toggling CortanaVoiceService in background.
+          with open(os.path.join(pkg_dir, "CortanaVoiceWidget.java"), "w", encoding="utf-8") as f:
+              f.write(textwrap.dedent("""\
+              package com.cortana.mobile;
+
+              import android.app.PendingIntent;
+              import android.appwidget.AppWidgetManager;
+              import android.appwidget.AppWidgetProvider;
+              import android.content.ComponentName;
+              import android.content.Context;
+              import android.content.Intent;
+              import android.os.Build;
+              import android.widget.RemoteViews;
+
+              public class CortanaVoiceWidget extends AppWidgetProvider {
+                  @Override
+                  public void onUpdate(Context context, AppWidgetManager appWidgetManager, int[] appWidgetIds) {
+                      for (int id : appWidgetIds) {
+                          appWidgetManager.updateAppWidget(id, buildViews(context, "Tap to talk", "MIC"));
+                      }
+                  }
+
+                  public static void updateAll(Context context, String status, String buttonLabel) {
+                      AppWidgetManager mgr = AppWidgetManager.getInstance(context);
+                      int[] ids = mgr.getAppWidgetIds(new ComponentName(context, CortanaVoiceWidget.class));
+                      if (ids == null || ids.length == 0) return;
+                      RemoteViews views = buildViews(context, status, buttonLabel);
+                      for (int id : ids) {
+                          mgr.updateAppWidget(id, views);
+                      }
+                  }
+
+                  private static RemoteViews buildViews(Context context, String status, String buttonLabel) {
+                      RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.cortana_voice_widget);
+                      views.setTextViewText(R.id.widget_status, status);
+                      views.setTextViewText(R.id.widget_mic_label, buttonLabel);
+
+                      Intent toggleIntent = new Intent(context, CortanaVoiceService.class);
+                      toggleIntent.setAction(CortanaVoiceService.ACTION_TOGGLE);
+
+                      int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                          flags |= PendingIntent.FLAG_IMMUTABLE;
+                      }
+
+                      PendingIntent pi;
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                          pi = PendingIntent.getForegroundService(context, 100, toggleIntent, flags);
+                      } else {
+                          pi = PendingIntent.getService(context, 100, toggleIntent, flags);
+                      }
+                      views.setOnClickPendingIntent(R.id.widget_root, pi);
+                      return views;
+                  }
+              }
+              """))
+
+          # CortanaVoiceService.java: headless foreground mic capture -> POST /api/voice/in -> progressive AudioTrack playback.
+          with open(os.path.join(pkg_dir, "CortanaVoiceService.java"), "w", encoding="utf-8") as f:
+              f.write(textwrap.dedent("""\
+              package com.cortana.mobile;
+
+              import android.Manifest;
+              import android.app.Notification;
+              import android.app.NotificationChannel;
+              import android.app.NotificationManager;
+              import android.app.Service;
+              import android.content.Intent;
+              import android.content.SharedPreferences;
+              import android.content.pm.PackageManager;
+              import android.content.pm.ServiceInfo;
+              import android.media.AudioAttributes;
+              import android.media.AudioFormat;
+              import android.media.AudioRecord;
+              import android.media.AudioTrack;
+              import android.media.MediaRecorder;
+              import android.os.Build;
+              import android.os.IBinder;
+              import android.util.Base64;
+              import androidx.core.app.NotificationCompat;
+              import androidx.core.content.ContextCompat;
+              import java.io.BufferedReader;
+              import java.io.ByteArrayOutputStream;
+              import java.io.InputStream;
+              import java.io.InputStreamReader;
+              import java.io.OutputStream;
+              import java.net.HttpURLConnection;
+              import java.net.URL;
+              import java.nio.ByteBuffer;
+              import java.nio.ByteOrder;
+              import java.nio.charset.StandardCharsets;
+              import java.util.concurrent.atomic.AtomicBoolean;
+              import org.json.JSONObject;
+
+              public class CortanaVoiceService extends Service {
+                  public static final String ACTION_TOGGLE = "com.cortana.mobile.ACTION_WIDGET_TOGGLE";
+                  private static final String CHANNEL_ID = "cortana_voice_widget";
+                  private static final int NOTIF_ID = 2042;
+                  private static final int SAMPLE_RATE = 16000;
+                  private static final int MAX_RECORD_MS = 20000;
+
+                  private final AtomicBoolean recording = new AtomicBoolean(false);
+                  private final AtomicBoolean busy = new AtomicBoolean(false);
+                  private Thread worker;
+                  private volatile AudioTrack activeTrack;
+
+                  @Override
+                  public IBinder onBind(Intent intent) {
+                      return null;
+                  }
+
+                  @Override
+                  public int onStartCommand(Intent intent, int flags, int startId) {
+                      if (intent != null && ACTION_TOGGLE.equals(intent.getAction())) {
+                          handleToggle();
+                      }
+                      return START_NOT_STICKY;
+                  }
+
+                  private void handleToggle() {
+                      if (recording.get()) {
+                          recording.set(false);
+                          CortanaVoiceWidget.updateAll(this, "Thinking...", "...");
+                          updateNotification("Sending voice note to Cortana...");
+                          return;
+                      }
+                      if (busy.get()) {
+                          stopPlayback();
+                          CortanaVoiceWidget.updateAll(this, "Tap to talk", "MIC");
+                          stopForegroundAndSelf();
+                          return;
+                      }
+
+                      SharedPreferences prefs = getSharedPreferences(WidgetBridge.PREFS_NAME, MODE_PRIVATE);
+                      String baseUrl = prefs.getString(WidgetBridge.KEY_URL, "");
+                      String token = prefs.getString(WidgetBridge.KEY_TOKEN, "");
+                      boolean speak = prefs.getBoolean(WidgetBridge.KEY_SPEAK, true);
+
+                      if (baseUrl.isEmpty() || token.isEmpty()) {
+                          CortanaVoiceWidget.updateAll(this, "Open app to pair", "PAIR");
+                          stopSelf();
+                          return;
+                      }
+                      if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+                              != PackageManager.PERMISSION_GRANTED) {
+                          CortanaVoiceWidget.updateAll(this, "Allow mic in app", "MIC");
+                          stopSelf();
+                          return;
+                      }
+
+                      ensureChannel();
+                      Notification notif = buildNotification("Listening...");
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                          startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
+                      } else {
+                          startForeground(NOTIF_ID, notif);
+                      }
+
+                      busy.set(true);
+                      recording.set(true);
+                      CortanaVoiceWidget.updateAll(this, "Listening (tap stop)", "STOP");
+
+                      worker = new Thread(() -> runVoiceTurn(baseUrl, token, speak), "CortanaWidgetVoice");
+                      worker.start();
+                  }
+
+                  private void runVoiceTurn(String baseUrl, String token, boolean speak) {
+                      try {
+                          byte[] wav = captureWav();
+                          if (wav == null || wav.length <= 44) {
+                              CortanaVoiceWidget.updateAll(this, "No audio captured", "MIC");
+                              return;
                           }
-                      });
+                          CortanaVoiceWidget.updateAll(this, "Thinking...", "...");
+                          updateNotification("Waiting for Cortana...");
+                          sendAndPlay(baseUrl, token, wav, speak);
+                          CortanaVoiceWidget.updateAll(this, "Tap to talk", "MIC");
+                      } catch (Exception e) {
+                          CortanaVoiceWidget.updateAll(this, "Voice failed", "RETRY");
+                      } finally {
+                          recording.set(false);
+                          busy.set(false);
+                          stopPlayback();
+                          stopForegroundAndSelf();
+                      }
+                  }
 
-                      // Route GitHub & Play Store links out of the WebView so downloads and store opens work natively.
-                      webView.setWebViewClient(new BridgeWebViewClient(getBridge()) {
-                          @Override
-                          public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                              Uri uri = request.getUrl();
-                              String host = uri.getHost() != null ? uri.getHost().toLowerCase() : "";
-                              if (host.contains("github.com")
-                                      || host.contains("githubusercontent.com")
-                                      || host.contains("play.google.com")) {
-                                  openExternal(uri.toString());
-                                  return true;
+                  private byte[] captureWav() {
+                      int minBuf = AudioRecord.getMinBufferSize(
+                          SAMPLE_RATE,
+                          AudioFormat.CHANNEL_IN_MONO,
+                          AudioFormat.ENCODING_PCM_16BIT
+                      );
+                      int bufSize = Math.max(minBuf, SAMPLE_RATE);
+                      AudioRecord recorder = new AudioRecord(
+                          MediaRecorder.AudioSource.MIC,
+                          SAMPLE_RATE,
+                          AudioFormat.CHANNEL_IN_MONO,
+                          AudioFormat.ENCODING_PCM_16BIT,
+                          bufSize
+                      );
+                      if (recorder.getState() != AudioRecord.STATE_INITIALIZED) {
+                          recorder.release();
+                          return null;
+                      }
+
+                      ByteArrayOutputStream pcm = new ByteArrayOutputStream();
+                      byte[] buf = new byte[4096];
+                      long start = System.currentTimeMillis();
+                      try {
+                          recorder.startRecording();
+                          while (recording.get() && (System.currentTimeMillis() - start) < MAX_RECORD_MS) {
+                              int read = recorder.read(buf, 0, buf.length);
+                              if (read > 0) {
+                                  pcm.write(buf, 0, read);
                               }
-                              return super.shouldOverrideUrlLoading(view, request);
                           }
-                      });
+                      } finally {
+                          try { recorder.stop(); } catch (Exception ignored) {}
+                          recorder.release();
+                      }
+                      return wrapWav(pcm.toByteArray(), SAMPLE_RATE, 1, 16);
+                  }
 
-                      webView.setWebChromeClient(new BridgeWebChromeClient(getBridge()) {
-                          @Override
-                          public void onPermissionRequest(final PermissionRequest request) {
-                              runOnUiThread(() -> {
-                                  String[] resources = request.getResources();
-                                  List<String> granted = new ArrayList<>();
-                                  for (String r : resources) {
-                                      if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(r)
-                                              && ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.RECORD_AUDIO)
-                                              == PackageManager.PERMISSION_GRANTED) {
-                                          granted.add(r);
-                                      } else if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(r)
-                                              && ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.CAMERA)
-                                              == PackageManager.PERMISSION_GRANTED) {
-                                          granted.add(r);
+                  private void sendAndPlay(String baseUrl, String token, byte[] wav, boolean speak) throws Exception {
+                      String cleanBase = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
+                      URL url = new URL(cleanBase + "/api/voice/in?speak=" + (speak ? "true" : "false"));
+                      HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                      conn.setRequestMethod("POST");
+                      conn.setConnectTimeout(10000);
+                      conn.setReadTimeout(90000);
+                      conn.setDoOutput(true);
+                      conn.setRequestProperty("Authorization", "Bearer " + token);
+                      conn.setRequestProperty("Content-Type", "audio/wav");
+
+                      try (OutputStream out = conn.getOutputStream()) {
+                          out.write(wav);
+                          out.flush();
+                      }
+
+                      int code = conn.getResponseCode();
+                      if (code < 200 || code >= 300) {
+                          throw new IllegalStateException("HTTP " + code);
+                      }
+
+                      boolean playedChunk = false;
+                      try (InputStream in = conn.getInputStream();
+                           BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
+                          String line;
+                          while ((line = reader.readLine()) != null) {
+                              String trimmed = line.trim();
+                              if (trimmed.isEmpty()) continue;
+                              JSONObject obj = new JSONObject(trimmed);
+                              String type = obj.optString("type", "");
+                              if ("audio".equals(type)) {
+                                  JSONObject data = obj.optJSONObject("data");
+                                  String b64 = data != null ? data.optString("wav", "") : "";
+                                  if (!b64.isEmpty()) {
+                                      playedChunk = true;
+                                      CortanaVoiceWidget.updateAll(this, "Speaking...", "STOP");
+                                      updateNotification("Cortana is speaking...");
+                                      playWavBlocking(Base64.decode(b64, Base64.DEFAULT));
+                                  }
+                              } else if ("done".equals(type) && !playedChunk) {
+                                  String b64 = obj.optString("audioBase64", "");
+                                  if (!b64.isEmpty()) {
+                                      CortanaVoiceWidget.updateAll(this, "Speaking...", "STOP");
+                                      updateNotification("Cortana is speaking...");
+                                      playWavBlocking(Base64.decode(b64, Base64.DEFAULT));
+                                  }
+                              }
+                          }
+                      } finally {
+                          conn.disconnect();
+                      }
+                  }
+
+                  private void playWavBlocking(byte[] wav) {
+                      if (wav == null || wav.length <= 44) return;
+                      int rate = 24000;
+                      int channels = 1;
+                      int bits = 16;
+                      int dataOffset = 44;
+                      int dataLen = wav.length - 44;
+
+                      // Minimal RIFF chunk scan so sample rate and data offset match Kokoro output.
+                      int pos = 12;
+                      while (pos + 8 <= wav.length) {
+                          String id = new String(wav, pos, 4, StandardCharsets.US_ASCII);
+                          int size = ByteBuffer.wrap(wav, pos + 4, 4).order(ByteOrder.LITTLE_ENDIAN).getInt();
+                          if ("fmt ".equals(id) && pos + 24 <= wav.length) {
+                              channels = ByteBuffer.wrap(wav, pos + 10, 2).order(ByteOrder.LITTLE_ENDIAN).getShort() & 0xFFFF;
+                              rate = ByteBuffer.wrap(wav, pos + 12, 4).order(ByteOrder.LITTLE_ENDIAN).getInt();
+                              bits = ByteBuffer.wrap(wav, pos + 22, 2).order(ByteOrder.LITTLE_ENDIAN).getShort() & 0xFFFF;
+                          } else if ("data".equals(id)) {
+                              dataOffset = pos + 8;
+                              dataLen = Math.min(size, wav.length - dataOffset);
+                              break;
+                          }
+                          pos += 8 + size + (size & 1);
+                      }
+                      if (bits != 16 || dataLen <= 0) return;
+
+                      int chConfig = channels == 2 ? AudioFormat.CHANNEL_OUT_STEREO : AudioFormat.CHANNEL_OUT_MONO;
+                      int minBuf = AudioTrack.getMinBufferSize(rate, chConfig, AudioFormat.ENCODING_PCM_16BIT);
+                      AudioTrack track = new AudioTrack.Builder()
+                          .setAudioAttributes(new AudioAttributes.Builder()
+                              .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                              .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                              .build())
+                          .setAudioFormat(new AudioFormat.Builder()
+                              .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                              .setSampleRate(rate)
+                              .setChannelMask(chConfig)
+                              .build())
+                          .setBufferSizeInBytes(Math.max(minBuf, Math.min(dataLen, 32768)))
+                          .setTransferMode(AudioTrack.MODE_STREAM)
+                          .build();
+
+                      activeTrack = track;
+                      try {
+                          track.play();
+                          track.write(wav, dataOffset, dataLen);
+                          track.stop();
+                      } catch (Exception ignored) {
+                      } finally {
+                          if (activeTrack == track) activeTrack = null;
+                          try { track.release(); } catch (Exception ignored) {}
+                      }
+                  }
+
+                  private void stopPlayback() {
+                      AudioTrack t = activeTrack;
+                      if (t != null) {
+                          try { t.pause(); t.flush(); t.stop(); } catch (Exception ignored) {}
+                      }
+                  }
+
+                  private void stopForegroundAndSelf() {
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                          stopForeground(STOP_FOREGROUND_REMOVE);
+                      } else {
+                          stopForeground(true);
+                      }
+                      stopSelf();
+                  }
+
+                  private void ensureChannel() {
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                          NotificationChannel ch = new NotificationChannel(
+                              CHANNEL_ID,
+                              "Cortana Voice Widget",
+                              NotificationManager.IMPORTANCE_LOW
+                          );
+                          NotificationManager nm = getSystemService(NotificationManager.class);
+                          if (nm != null) nm.createNotificationChannel(ch);
+                      }
+                  }
+
+                  private Notification buildNotification(String text) {
+                      return new NotificationCompat.Builder(this, CHANNEL_ID)
+                          .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+                          .setContentTitle("Cortana Voice")
+                          .setContentText(text)
+                          .setOngoing(true)
+                          .build();
+                  }
+
+                  private void updateNotification(String text) {
+                      NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+                      if (nm != null) nm.notify(NOTIF_ID, buildNotification(text));
+                  }
+
+                  private static byte[] wrapWav(byte[] pcm, int sampleRate, int channels, int bits) {
+                      int byteRate = sampleRate * channels * (bits / 8);
+                      ByteBuffer bb = ByteBuffer.allocate(44 + pcm.length).order(ByteOrder.LITTLE_ENDIAN);
+                      bb.put("RIFF".getBytes(StandardCharsets.US_ASCII));
+                      bb.putInt(36 + pcm.length);
+                      bb.put("WAVE".getBytes(StandardCharsets.US_ASCII));
+                      bb.put("fmt ".getBytes(StandardCharsets.US_ASCII));
+                      bb.putInt(16);
+                      bb.putShort((short) 1);
+                      bb.putShort((short) channels);
+                      bb.putInt(sampleRate);
+                      bb.putInt(byteRate);
+                      bb.putShort((short) (channels * (bits / 8)));
+                      bb.putShort((short) bits);
+                      bb.put("data".getBytes(StandardCharsets.US_ASCII));
+                      bb.putInt(pcm.length);
+                      bb.put(pcm);
+                      return bb.array();
+                  }
+              }
+              """))
+
+          # MainActivity.java:
+          #  1) Register WidgetBridge JS interface so pairing changes sync to the home-screen widget.
+          #  2) Grant WebView mic/camera capture when app holds OS permission.
+          #  3) Open external links (GitHub APK downloads, Play Store) in system browser.
+          with open(os.path.join(pkg_dir, "MainActivity.java"), "w", encoding="utf-8") as f:
+              f.write(textwrap.dedent("""\
+              package com.cortana.mobile;
+
+              import android.Manifest;
+              import android.content.Intent;
+              import android.content.pm.PackageManager;
+              import android.net.Uri;
+              import android.os.Build;
+              import android.os.Bundle;
+              import android.webkit.DownloadListener;
+              import android.webkit.PermissionRequest;
+              import android.webkit.WebResourceRequest;
+              import android.webkit.WebSettings;
+              import android.webkit.WebView;
+              import androidx.core.app.ActivityCompat;
+              import androidx.core.content.ContextCompat;
+              import com.getcapacitor.BridgeActivity;
+              import com.getcapacitor.BridgeWebChromeClient;
+              import com.getcapacitor.BridgeWebViewClient;
+              import java.util.ArrayList;
+              import java.util.List;
+
+              public class MainActivity extends BridgeActivity {
+                  private static final int REQ_MEDIA = 1001;
+
+                  @Override
+                  public void onCreate(Bundle savedInstanceState) {
+                      super.onCreate(savedInstanceState);
+                      requestMissingMediaPermissions();
+
+                      WebView webView = getBridge().getWebView();
+                      if (webView != null) {
+                          webView.addJavascriptInterface(new WidgetBridge(this), "CortanaWidget");
+                          WebSettings settings = webView.getSettings();
+                          settings.setMediaPlaybackRequiresUserGesture(false);
+                          settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+
+                          webView.setDownloadListener(new DownloadListener() {
+                              @Override
+                              public void onDownloadStart(String url, String userAgent, String contentDisposition, String mimetype, long contentLength) {
+                                  openExternal(url);
+                              }
+                          });
+
+                          webView.setWebViewClient(new BridgeWebViewClient(getBridge()) {
+                              @Override
+                              public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                                  Uri uri = request.getUrl();
+                                  String host = uri.getHost() != null ? uri.getHost().toLowerCase() : "";
+                                  if (host.contains("github.com")
+                                          || host.contains("githubusercontent.com")
+                                          || host.contains("play.google.com")) {
+                                      openExternal(uri.toString());
+                                      return true;
+                                  }
+                                  return super.shouldOverrideUrlLoading(view, request);
+                              }
+                          });
+
+                          webView.setWebChromeClient(new BridgeWebChromeClient(getBridge()) {
+                              @Override
+                              public void onPermissionRequest(final PermissionRequest request) {
+                                  runOnUiThread(() -> {
+                                      String[] resources = request.getResources();
+                                      List<String> granted = new ArrayList<>();
+                                      for (String r : resources) {
+                                          if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(r)
+                                                  && ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.RECORD_AUDIO)
+                                                  == PackageManager.PERMISSION_GRANTED) {
+                                              granted.add(r);
+                                          } else if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(r)
+                                                  && ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.CAMERA)
+                                                  == PackageManager.PERMISSION_GRANTED) {
+                                              granted.add(r);
+                                          }
                                       }
-                                  }
-                                  if (!granted.isEmpty()) {
-                                      request.grant(granted.toArray(new String[0]));
-                                  } else {
-                                      requestMissingMediaPermissions();
-                                      request.deny();
-                                  }
-                              });
-                          }
-                      });
+                                      if (!granted.isEmpty()) {
+                                          request.grant(granted.toArray(new String[0]));
+                                      } else {
+                                          requestMissingMediaPermissions();
+                                          request.deny();
+                                      }
+                                  });
+                              }
+                          });
+                      }
                   }
-              }
 
-              private void openExternal(String url) {
-                  try {
-                      Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
-                      intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                      startActivity(intent);
-                  } catch (Exception ignored) {
+                  private void openExternal(String url) {
+                      try {
+                          Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                          intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                          startActivity(intent);
+                      } catch (Exception ignored) {
+                      }
                   }
-              }
 
-              private void requestMissingMediaPermissions() {
-                  List<String> needed = new ArrayList<>();
-                  if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
-                          != PackageManager.PERMISSION_GRANTED) {
-                      needed.add(Manifest.permission.RECORD_AUDIO);
-                  }
-                  if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
-                          != PackageManager.PERMISSION_GRANTED) {
-                      needed.add(Manifest.permission.CAMERA);
-                  }
-                  if (!needed.isEmpty()) {
-                      ActivityCompat.requestPermissions(this, needed.toArray(new String[0]), REQ_MEDIA);
+                  private void requestMissingMediaPermissions() {
+                      List<String> needed = new ArrayList<>();
+                      if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+                              != PackageManager.PERMISSION_GRANTED) {
+                          needed.add(Manifest.permission.RECORD_AUDIO);
+                      }
+                      if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
+                              != PackageManager.PERMISSION_GRANTED) {
+                          needed.add(Manifest.permission.CAMERA);
+                      }
+                      if (Build.VERSION.SDK_INT >= 33
+                              && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                              != PackageManager.PERMISSION_GRANTED) {
+                          needed.add(Manifest.permission.POST_NOTIFICATIONS);
+                      }
+                      if (!needed.isEmpty()) {
+                          ActivityCompat.requestPermissions(this, needed.toArray(new String[0]), REQ_MEDIA);
+                      }
                   }
               }
-          }
-          """
-          with open(main_activity_path, "w", encoding="utf-8") as f:
-              f.write("\n".join(line[10:] if line.startswith("          ") else line for line in main_activity_java.splitlines()) + "\n")
+              """))
           PY
 
       - name: Configure persistent signing key (when secrets are set)

@@ -68,14 +68,29 @@
     }
   }
 
+
+  function syncWidgetPrefs() {
+    try {
+      if (window.CortanaWidget && typeof window.CortanaWidget.saveConfig === "function") {
+        window.CortanaWidget.saveConfig(
+          pairing ? pairing.url : "",
+          pairing ? pairing.token : "",
+          Boolean(speakReplies)
+        );
+      }
+    } catch (_) {}
+  }
+
   function savePairing(p) {
     pairing = { url: api.normalizeUrl(p.url), token: String(p.token).trim(), version: p.version || "" };
     localStorage.setItem(STORAGE_KEY, JSON.stringify(pairing));
+    syncWidgetPrefs();
   }
 
   function clearPairing() {
     pairing = null;
     localStorage.removeItem(STORAGE_KEY);
+    syncWidgetPrefs();
     disconnectWs();
   }
 
