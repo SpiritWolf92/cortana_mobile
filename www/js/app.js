@@ -46,6 +46,7 @@
 
   let pairing = loadPairing();
   let speakReplies = localStorage.getItem(VOICE_KEY) !== "false";
+  let handsFreeEnabled = localStorage.getItem("cortana_hands_free") !== "false";
   let ws = null;
   let reconnectTimer = null;
   let scanStream = null;
@@ -114,11 +115,20 @@
   function syncWidgetPrefs() {
     try {
       if (window.CortanaWidget && typeof window.CortanaWidget.saveConfig === "function") {
-        window.CortanaWidget.saveConfig(
-          pairing ? pairing.url : "",
-          pairing ? pairing.token : "",
-          Boolean(speakReplies)
-        );
+        try {
+          window.CortanaWidget.saveConfig(
+            pairing ? pairing.url : "",
+            pairing ? pairing.token : "",
+            Boolean(speakReplies),
+            Boolean(handsFreeEnabled)
+          );
+        } catch (_) {
+          window.CortanaWidget.saveConfig(
+            pairing ? pairing.url : "",
+            pairing ? pairing.token : "",
+            Boolean(speakReplies)
+          );
+        }
       }
     } catch (_) {}
   }

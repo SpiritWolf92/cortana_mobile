@@ -41,6 +41,7 @@ jobs:
         run: |
           python3 - << 'PY'
           import os
+          import shutil
           import textwrap
           import xml.etree.ElementTree as ET
 
@@ -90,6 +91,22 @@ jobs:
                   meta.set(f"{ns}name", "android.appwidget.provider")
                   meta.set(f"{ns}resource", "@xml/cortana_voice_widget_info")
 
+              has_orb_receiver = any(
+                  r.attrib.get(f"{ns}name") == ".CortanaOrbWidget"
+                  for r in app.findall("receiver")
+              )
+              if not has_orb_receiver:
+                  orb_r = ET.SubElement(app, "receiver")
+                  orb_r.set(f"{ns}name", ".CortanaOrbWidget")
+                  orb_r.set(f"{ns}exported", "true")
+                  orb_if = ET.SubElement(orb_r, "intent-filter")
+                  for act in ["android.appwidget.action.APPWIDGET_UPDATE", "com.cortana.mobile.ACTION_WIDGET_TAP"]:
+                      a = ET.SubElement(orb_if, "action")
+                      a.set(f"{ns}name", act)
+                  orb_meta = ET.SubElement(orb_r, "meta-data")
+                  orb_meta.set(f"{ns}name", "android.appwidget.provider")
+                  orb_meta.set(f"{ns}resource", "@xml/cortana_orb_widget_info")
+
               has_service = any(
                   s.attrib.get(f"{ns}name") == ".CortanaVoiceService"
                   for s in app.findall("service")
@@ -106,6 +123,12 @@ jobs:
           res_base = "android/app/src/main/res"
           for sub in ["xml", "layout", "drawable"]:
               os.makedirs(os.path.join(res_base, sub), exist_ok=True)
+
+          orb_src = "native/orb"
+          if os.path.isdir(orb_src):
+              for fn in sorted(os.listdir(orb_src)):
+                  if fn.endswith(".png"):
+                      shutil.copy2(os.path.join(orb_src, fn), os.path.join(res_base, "drawable", fn))
 
           def write_res(rel_path, content):
               with open(os.path.join(res_base, rel_path), "w", encoding="utf-8") as f:
@@ -207,7 +230,7 @@ jobs:
               </vector>
               """
 
-          write_res("drawable/cortana_wave_idle.xml", wave_bars("#884FC3F7", [4, 7, 11, 16, 10, 14, 8, 5, 4]))
+          write_res("drawable/cortana_wave_idle.xml", wave_bars("#9981D4FA", [2, 2, 2, 2, 2, 2, 2, 2, 2]))
           write_res("drawable/cortana_wave_listen.xml", wave_bars("#FF00E676", [6, 13, 22, 16, 25, 18, 22, 11, 6]))
           write_res("drawable/cortana_wave_think.xml", wave_bars("#FFFFD54F", [4, 5, 9, 12, 9, 5, 4, 4, 4]))
           write_res("drawable/cortana_wave_speak.xml", wave_bars("#FF81D4FA", [8, 18, 12, 24, 15, 22, 13, 19, 8]))
@@ -287,9 +310,10 @@ jobs:
                       android:layout_height="wrap_content"
                       android:ellipsize="end"
                       android:maxLines="1"
-                      android:text="Tap to talk"
-                      android:textColor="#CCE1F5FE"
-                      android:textSize="11sp" />
+                      android:text=""
+                      android:textColor="#FFFF8A80"
+                      android:textSize="10sp"
+                      android:visibility="gone" />
               </LinearLayout>
 
               <ImageView
@@ -312,6 +336,36 @@ jobs:
               android:widgetCategory="home_screen" />
           """)
 
+          write_res("layout/cortana_orb_widget.xml", """
+          <?xml version="1.0" encoding="utf-8"?>
+          <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              android:id="@+id/orb_root"
+              android:layout_width="match_parent"
+              android:layout_height="match_parent"
+              android:background="@android:color/transparent"
+              android:padding="0dp">
+
+              <ImageView
+                  android:id="@+id/orb_image"
+                  android:layout_width="match_parent"
+                  android:layout_height="match_parent"
+                  android:contentDescription="Cortana Plasma Orb"
+                  android:scaleType="fitCenter"
+                  android:src="@drawable/orb_idle" />
+          </FrameLayout>
+          """)
+
+          write_res("xml/cortana_orb_widget_info.xml", """
+          <?xml version="1.0" encoding="utf-8"?>
+          <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+              android:initialLayout="@layout/cortana_orb_widget"
+              android:minWidth="88dp"
+              android:minHeight="88dp"
+              android:resizeMode="horizontal|vertical"
+              android:updatePeriodMillis="0"
+              android:widgetCategory="home_screen" />
+          """)
+
           pkg_dir = "android/app/src/main/java/com/cortana/mobile"
           os.makedirs(pkg_dir, exist_ok=True)
 
@@ -329,6 +383,7 @@ jobs:
                   public static final String KEY_URL = "url";
                   public static final String KEY_TOKEN = "token";
                   public static final String KEY_SPEAK = "speak";
+                  public static final String KEY_HANDS_FREE = "hands_free";
 
                   private final Context context;
 
@@ -338,11 +393,17 @@ jobs:
 
                   @JavascriptInterface
                   public void saveConfig(String url, String token, boolean speak) {
+                      saveConfig(url, token, speak, true);
+                  }
+
+                  @JavascriptInterface
+                  public void saveConfig(String url, String token, boolean speak, boolean handsFree) {
                       SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
                       prefs.edit()
                           .putString(KEY_URL, url == null ? "" : url.trim())
                           .putString(KEY_TOKEN, token == null ? "" : token.trim())
                           .putBoolean(KEY_SPEAK, speak)
+                          .putBoolean(KEY_HANDS_FREE, handsFree)
                           .apply();
                   }
               }
@@ -456,6 +517,8 @@ jobs:
                           wave = R.drawable.cortana_wave_error;
                       }
 
+                      boolean isErr = ("RETRY".equals(buttonLabel) || "PAIR".equals(buttonLabel) || lower.contains("fail") || lower.contains("silence") || lower.contains("unavail") || lower.contains("error") || lower.contains("allow mic") || lower.contains("open app"));
+                      views.setViewVisibility(R.id.widget_status, isErr ? android.view.View.VISIBLE : android.view.View.GONE);
                       views.setInt(R.id.widget_root, "setBackgroundResource", bg);
                       views.setInt(R.id.widget_ring, "setBackgroundResource", ring);
                       views.setImageViewResource(R.id.widget_mic_icon, mic);
@@ -470,6 +533,85 @@ jobs:
                       }
                       PendingIntent pi = PendingIntent.getBroadcast(context, 100, tapIntent, flags);
                       views.setOnClickPendingIntent(R.id.widget_root, pi);
+                      return views;
+                  }
+              }
+              """))
+
+          # CortanaOrbWidget.java: transparent plasma energy orb widget sharing CortanaVoiceService.
+          with open(os.path.join(pkg_dir, "CortanaOrbWidget.java"), "w", encoding="utf-8") as f:
+              f.write(textwrap.dedent("""\
+              package com.cortana.mobile;
+
+              import android.app.PendingIntent;
+              import android.appwidget.AppWidgetManager;
+              import android.appwidget.AppWidgetProvider;
+              import android.content.ComponentName;
+              import android.content.Context;
+              import android.content.Intent;
+              import android.os.Build;
+              import android.widget.RemoteViews;
+
+              public class CortanaOrbWidget extends AppWidgetProvider {
+                  private static final String ACTION_TAP = "com.cortana.mobile.ACTION_WIDGET_TAP";
+
+                  @Override
+                  public void onReceive(Context context, Intent intent) {
+                      super.onReceive(context, intent);
+                      if (intent == null || !ACTION_TAP.equals(intent.getAction())) return;
+
+                      android.content.SharedPreferences prefs = context.getSharedPreferences(WidgetBridge.PREFS_NAME, Context.MODE_PRIVATE);
+                      String baseUrl = prefs.getString(WidgetBridge.KEY_URL, "");
+                      String token = prefs.getString(WidgetBridge.KEY_TOKEN, "");
+                      if (baseUrl.isEmpty() || token.isEmpty()) {
+                          updateAll(context, R.drawable.orb_error);
+                          return;
+                      }
+                      if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO)
+                              != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                          updateAll(context, R.drawable.orb_error);
+                          return;
+                      }
+
+                      Intent svcIntent = new Intent(context, CortanaVoiceService.class);
+                      svcIntent.setAction(CortanaVoiceService.ACTION_TOGGLE);
+                      try {
+                          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                              context.startForegroundService(svcIntent);
+                          } else {
+                              context.startService(svcIntent);
+                          }
+                      } catch (Exception e) {
+                          updateAll(context, R.drawable.orb_error);
+                      }
+                  }
+
+                  @Override
+                  public void onUpdate(Context context, AppWidgetManager appWidgetManager, int[] appWidgetIds) {
+                      for (int id : appWidgetIds) {
+                          appWidgetManager.updateAppWidget(id, buildViews(context, R.drawable.orb_idle));
+                      }
+                  }
+
+                  public static void updateAll(Context context, int drawableResId) {
+                      AppWidgetManager mgr = AppWidgetManager.getInstance(context);
+                      int[] ids = mgr.getAppWidgetIds(new ComponentName(context, CortanaOrbWidget.class));
+                      if (ids == null || ids.length == 0) return;
+                      RemoteViews views = buildViews(context, drawableResId);
+                      for (int id : ids) {
+                          mgr.updateAppWidget(id, views);
+                      }
+                  }
+
+                  private static RemoteViews buildViews(Context context, int drawableResId) {
+                      RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.cortana_orb_widget);
+                      views.setImageViewResource(R.id.orb_image, drawableResId);
+                      Intent tapIntent = new Intent(context, CortanaOrbWidget.class);
+                      tapIntent.setAction(ACTION_TAP);
+                      int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) flags |= PendingIntent.FLAG_IMMUTABLE;
+                      PendingIntent pi = PendingIntent.getBroadcast(context, 101, tapIntent, flags);
+                      views.setOnClickPendingIntent(R.id.orb_root, pi);
                       return views;
                   }
               }
@@ -549,8 +691,10 @@ jobs:
                           return;
                       }
                       if (busy.get()) {
+                          cancelledByUser = true;
                           stopPlayback();
-                          CortanaVoiceWidget.updateAll(this, "Tap to talk", "MIC");
+                          CortanaVoiceWidget.updateAll(this, "", "MIC");
+                          CortanaOrbWidget.updateAll(this, R.drawable.orb_idle);
                           stopForegroundAndSelf();
                           return;
                       }
@@ -596,23 +740,127 @@ jobs:
                       worker.start();
                   }
 
-                  private void runVoiceTurn(String baseUrl, String token, boolean speak) {
+                  private volatile boolean dismissedThisTurn = false;
+                  private volatile boolean cancelledByUser = false;
+
+                  private static boolean isDismissPhrase(String text) {
+                      if (text == null) return false;
+                      String n = text.toLowerCase().replaceAll("[^a-z0-9' ]", "").trim();
+                      return n.equals("thats all") || n.equals("that's all") || n.equals("never mind")
+                          || n.equals("nevermind") || n.equals("all set") || n.equals("stop")
+                          || n.equals("dismiss") || n.equals("no thanks") || n.equals("nothing else")
+                          || n.equals("thanks cortana") || n.equals("thank you cortana") || n.equals("bye cortana");
+                  }
+
+                  private byte[] captureFollowupWav() {
+                      int minBuf = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
+                      int bufSize = Math.max(minBuf, SAMPLE_RATE);
+                      AudioRecord rec = new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufSize);
+                      if (rec.getState() != AudioRecord.STATE_INITIALIZED) { rec.release(); return null; }
+                      ByteArrayOutputStream pcm = new ByteArrayOutputStream();
+                      byte[] buf = new byte[2048];
                       try {
-                          byte[] wav = captureWav();
-                          if (wav == null) {
-                              CortanaVoiceWidget.updateAll(this, "Mic init failed", "RETRY");
-                              return;
+                          rec.startRecording();
+                          long floorEnd = System.currentTimeMillis() + 250;
+                          long floorSum = 0; int floorCount = 0;
+                          while (recording.get() && System.currentTimeMillis() < floorEnd) {
+                              int r = rec.read(buf, 0, buf.length);
+                              if (r > 1) {
+                                  for (int i = 0; i + 1 < r; i += 2) {
+                                      short s = (short) ((buf[i] & 0xFF) | (buf[i + 1] << 8));
+                                      floorSum += Math.abs((int) s); floorCount++;
+                                  }
+                              }
                           }
-                          if (wav.length == 0) {
-                              CortanaVoiceWidget.updateAll(this, "Mic heard silence", "MIC");
-                              return;
+                          int noiseFloor = floorCount > 0 ? (int) (floorSum / floorCount) : 120;
+                          int threshold = Math.max(550, (int) (noiseFloor * 3.0));
+
+                          long start = System.currentTimeMillis();
+                          long speechStart = -1;
+                          long lastLoud = -1;
+                          long aboveMs = 0;
+                          while (recording.get() && (System.currentTimeMillis() - start) < MAX_RECORD_MS) {
+                              int r = rec.read(buf, 0, buf.length);
+                              if (r <= 1) continue;
+                              int peak = 0;
+                              for (int i = 0; i + 1 < r; i += 2) {
+                                  short s = (short) ((buf[i] & 0xFF) | (buf[i + 1] << 8));
+                                  int a = Math.abs((int) s);
+                                  if (a > peak) peak = a;
+                              }
+                              long now = System.currentTimeMillis();
+                              if (speechStart < 0) {
+                                  if (peak >= threshold) {
+                                      aboveMs += 64;
+                                      pcm.write(buf, 0, r);
+                                      if (aboveMs >= 180) { speechStart = now; lastLoud = now; }
+                                  } else {
+                                      aboveMs = 0;
+                                      pcm.reset();
+                                  }
+                                  if (now - start > 3000) break;
+                              } else {
+                                  pcm.write(buf, 0, r);
+                                  if (peak >= threshold) lastLoud = now;
+                                  if (now - lastLoud > 1300) break;
+                              }
                           }
-                          setAnimatedState("think", "Thinking...", "...");
-                          updateNotification("Waiting for Cortana...");
-                          String endStatus = sendAndPlay(baseUrl, token, wav, speak);
-                          CortanaVoiceWidget.updateAll(this, endStatus != null ? endStatus : "Tap to talk", "MIC");
+                          if (speechStart < 0) return new byte[0];
+                      } finally {
+                          try { rec.stop(); } catch (Exception ignored) {}
+                          rec.release();
+                      }
+                      return wrapWav(pcm.toByteArray(), SAMPLE_RATE, 1, 16);
+                  }
+
+                  private void runVoiceTurn(String baseUrl, String token, boolean speak) {
+                      SharedPreferences prefs = getSharedPreferences(WidgetBridge.PREFS_NAME, MODE_PRIVATE);
+                      boolean handsFree = prefs.getBoolean(WidgetBridge.KEY_HANDS_FREE, true);
+                      cancelledByUser = false;
+                      try {
+                          boolean firstTurn = true;
+                          while (!cancelledByUser) {
+                              dismissedThisTurn = false;
+                              byte[] wav;
+                              if (firstTurn) {
+                                  firstTurn = false;
+                                  wav = captureWav();
+                              } else {
+                                  Thread.sleep(450);
+                                  if (cancelledByUser) break;
+                                  recording.set(true);
+                                  setAnimatedState("listen", "Listening", "STOP");
+                                  updateNotification("Follow-up listening...");
+                                  wav = captureFollowupWav();
+                                  recording.set(false);
+                              }
+                              if (wav == null) {
+                                  CortanaVoiceWidget.updateAll(this, "Mic init failed", "RETRY");
+                                  CortanaOrbWidget.updateAll(this, R.drawable.orb_error);
+                                  return;
+                              }
+                              if (wav.length == 0) {
+                                  CortanaVoiceWidget.updateAll(this, "", "MIC");
+                                  CortanaOrbWidget.updateAll(this, R.drawable.orb_idle);
+                                  return;
+                              }
+                              setAnimatedState("think", "Thinking...", "...");
+                              updateNotification("Waiting for Cortana...");
+                              String endStatus = sendAndPlay(baseUrl, token, wav, speak);
+                              if (endStatus != null) {
+                                  CortanaVoiceWidget.updateAll(this, endStatus, "RETRY");
+                                  CortanaOrbWidget.updateAll(this, R.drawable.orb_error);
+                                  return;
+                              }
+                              if (!handsFree || dismissedThisTurn || cancelledByUser) {
+                                  CortanaVoiceWidget.updateAll(this, "", "MIC");
+                                  CortanaOrbWidget.updateAll(this, R.drawable.orb_idle);
+                                  return;
+                              }
+                          }
                       } catch (Exception e) {
                           CortanaVoiceWidget.updateAll(this, "Voice failed", "RETRY");
+                          CortanaOrbWidget.updateAll(this, R.drawable.orb_error);
                       } finally {
                           recording.set(false);
                           animMode = "idle";
@@ -702,7 +950,10 @@ jobs:
                               if (trimmed.isEmpty()) continue;
                               JSONObject obj = new JSONObject(trimmed);
                               String type = obj.optString("type", "");
-                              if ("transcript".equals(type) || "assistant.complete".equals(type)) {
+                              if ("transcript".equals(type)) {
+                                  sawTurn = true;
+                                  if (isDismissPhrase(obj.optString("text", ""))) { dismissedThisTurn = true; }
+                              } else if ("assistant.complete".equals(type)) {
                                   sawTurn = true;
                               } else if ("error".equals(type) || "voice.error".equals(type)) {
                                   String msg = obj.optString("text", "").trim();
@@ -794,9 +1045,8 @@ jobs:
                       animStatus = status;
                       animLabel = label;
                       CortanaVoiceWidget.updateAll(this, status, label);
-                      if ("idle".equals(mode) || "error".equals(mode)) {
-                          return;
-                      }
+                      if ("idle".equals(mode)) { CortanaOrbWidget.updateAll(this, R.drawable.orb_idle); return; }
+                      if ("error".equals(mode)) { CortanaOrbWidget.updateAll(this, R.drawable.orb_error); return; }
                       if (animThread != null && animThread.isAlive()) return;
                       animThread = new Thread(() -> {
                           int[] listenFrames = {
@@ -816,15 +1066,35 @@ jobs:
                               R.drawable.cortana_wave_speak_2,
                               R.drawable.cortana_wave_speak_3
                           };
+                          int[] orbListen = {
+                              R.drawable.orb_listen_0, R.drawable.orb_listen_1,
+                              R.drawable.orb_listen_2, R.drawable.orb_listen_3
+                          };
+                          int[] orbThink = {
+                              R.drawable.orb_think_0, R.drawable.orb_think_1,
+                              R.drawable.orb_think_2, R.drawable.orb_think_3
+                          };
+                          int[] orbSpeak = {
+                              R.drawable.orb_speak_0, R.drawable.orb_speak_1,
+                              R.drawable.orb_speak_2, R.drawable.orb_speak_3
+                          };
                           int step = 0;
                           while (busy.get() && !"idle".equals(animMode) && !"error".equals(animMode)) {
-                              int frame;
-                              if ("listen".equals(animMode)) frame = listenFrames[step % listenFrames.length];
-                              else if ("think".equals(animMode)) frame = thinkFrames[step % thinkFrames.length];
-                              else frame = speakFrames[step % speakFrames.length];
+                              int frame, orbFrame;
+                              if ("listen".equals(animMode)) {
+                                  frame = listenFrames[step % listenFrames.length];
+                                  orbFrame = orbListen[step % orbListen.length];
+                              } else if ("think".equals(animMode)) {
+                                  frame = thinkFrames[step % thinkFrames.length];
+                                  orbFrame = orbThink[step % orbThink.length];
+                              } else {
+                                  frame = speakFrames[step % speakFrames.length];
+                                  orbFrame = orbSpeak[step % orbSpeak.length];
+                              }
                               CortanaVoiceWidget.updateAllWithWave(CortanaVoiceService.this, animStatus, animLabel, frame);
+                              CortanaOrbWidget.updateAll(CortanaVoiceService.this, orbFrame);
                               step++;
-                              try { Thread.sleep(260); } catch (InterruptedException ignored) { break; }
+                              try { Thread.sleep(250); } catch (InterruptedException ignored) { break; }
                           }
                       }, "CortanaWaveAnim");
                       animThread.start();
