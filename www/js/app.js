@@ -1156,6 +1156,8 @@
       setTone(a?.toneUri,a?.toneTitle);
       $("alarm-spotify").checked=!!a?.openSpotify;$("alarm-spotify-uri").value=a?.spotifyUri||"";
       $("alarm-spotify-uri").disabled=!$("alarm-spotify").checked;
+      $("alarm-youtube").checked=!!a?.openYoutube;$("alarm-youtube-uri").value=a?.youtubeUri||"";
+      $("alarm-youtube-uri").disabled=!$("alarm-youtube").checked;
       const days=$("alarm-days");days.replaceChildren();
       for(let d=0;d<7;d++){
         const row=document.createElement("div");row.className="editor-row day-row";
@@ -1198,15 +1200,22 @@
       try {
         const data=JSON.parse(wb.listAlarmsJson()||"{}");
         alarmsPermWarn.classList.toggle("hidden",!!data.exactAllowed);
-        if(data.ringingId){alarmBannerText.textContent="ALARM // "+(data.ringingLabel||"Cortana Alarm");alarmBanner.classList.remove("hidden");
-          const ringing=data.alarms?.find(a=>a.id===data.ringingId);btnAlarmSnooze.textContent="Snooze "+(ringing?.snoozeMinutes||5)+"m";
+        if(data.ringingId){
+          const ringing=data.alarms?.find(a=>a.id===data.ringingId),timer=ringing?.kind==="timer";
+          alarmBannerText.textContent=(timer?"TIMER // ":"ALARM // ")+(data.ringingLabel||"Cortana Alarm");alarmBanner.classList.remove("hidden");
+          btnAlarmSnooze.classList.toggle("hidden",timer);btnAlarmStop.textContent=timer?"Stop Timer":"Stop Alarm";
+          btnAlarmSnooze.textContent="Snooze "+(ringing?.snoozeMinutes||5)+"m";
         }else alarmBanner.classList.add("hidden");
         if(el.alarmsBackdrop.classList.contains("hidden")&&!force)return;
         if(typeof data.timeFormat24h==="boolean") use24Hour = data.timeFormat24h;
-        const alarms=(data.alarms||[]).filter(a=>a && (!a.isSnooze||a.enabled)).sort((a,b)=>(Number(a.triggerAtMs)||0)-(Number(b.triggerAtMs)||0));
-        const timers=(data.reminders||[]).filter(r=>r && Number(r.triggerAtMs)>Date.now()).sort((a,b)=>Number(a.triggerAtMs)-Number(b.triggerAtMs));
-        const fingerprint=JSON.stringify({alarms,timers,use24Hour})+Math.floor(Date.now()/15000);
-        if(!force && fingerprint===listFingerprint)return;
+        const alarms=(data.alarms||[]).filter(a=>a && a.kind!=="timer" && (!a.isSnooze||a.enabled)).sort((a,b)=>(Number(a.triggerAtMs)||0)-(Number(b.triggerAtMs)||0));
+        const timers=[...(data.alarms||[]).filter(a=>a?.kind==="timer"&&a.enabled),...(data.reminders||[])].filter(r=>r && Number(r.triggerAtMs)>Date.now()).sort((a,b)=>Number(a.triggerAtMs)-Number(b.triggerAtMs));
+        const fingerprint=JSON.stringify({alarms,timers,use24Hour});
+        if(!force && fingerprint===listFingerprint){
+          for(const count of alarmsList.querySelectorAll("[data-timer-target]"))count.textContent=formatCountdownMs(Number(count.dataset.timerTarget));
+          for(const count of alarmsList.querySelectorAll("[data-alarm-target]"))count.textContent=countdown({enabled:true,triggerAtMs:Number(count.dataset.alarmTarget)});
+          return;
+        }
         listFingerprint=fingerprint;alarmsList.replaceChildren();
         if(!alarms.length && !timers.length){alarmsList.textContent="No scheduled alarms or timers. Tap + to create one.";return;}
         let openSwipeWrap=null;
@@ -1258,7 +1267,7 @@
           const time=document.createElement("button");time.type="button";time.className="alarm-timebox";time.textContent="⏱ "+fmt(d.getHours(),d.getMinutes());time.setAttribute("aria-label","Edit timer "+tLabel);
           time.addEventListener("click",()=>openTimerEditor(r));
           const details=document.createElement("div");details.className="alarm-details";details.setAttribute("role","button");details.tabIndex=0;details.addEventListener("click",()=>openTimerEditor(r));details.addEventListener("keydown",e=>{if(e.key==="Enter")openTimerEditor(r);});
-          const count=document.createElement("span");count.className="alarm-countdown";count.textContent=formatCountdownMs(Number(r.triggerAtMs));
+          const count=document.createElement("span");count.className="alarm-countdown";count.textContent=formatCountdownMs(Number(r.triggerAtMs));count.dataset.timerTarget=String(r.triggerAtMs);
           const name=document.createElement("strong");name.textContent=tLabel;
           const rep=document.createElement("small");rep.textContent=(r.kind==="reminder"?"Reminder":"Timer")+" · At "+fmt(d.getHours(),d.getMinutes());
           details.append(count,name,rep);
@@ -1274,7 +1283,7 @@
           const time=document.createElement("button");time.type="button";time.className="alarm-timebox";time.textContent="◷ "+clockText(a);time.setAttribute("aria-label","Edit "+aLabel);
           time.addEventListener("click",()=>openEditor(a));
           const details=document.createElement("div");details.className="alarm-details";details.setAttribute("role","button");details.tabIndex=0;details.addEventListener("click",()=>openEditor(a));details.addEventListener("keydown",e=>{if(e.key==="Enter")openEditor(a);});
-          const count=document.createElement("span");count.className="alarm-countdown";count.textContent=countdown(a);
+          const count=document.createElement("span");count.className="alarm-countdown";count.textContent=countdown(a);if(a.enabled)count.dataset.alarmTarget=String(a.triggerAtMs);
           const name=document.createElement("strong");name.textContent=aLabel;
           const rep=document.createElement("small");rep.textContent=(a.skipAtMs&&a.skipAtMs>Date.now()?"Skipped next · ":"")+"↻ "+repeatText(a);
           details.append(count,name,rep);
@@ -1284,6 +1293,23 @@
           check.addEventListener("change",()=>{let status;if(a.isSnooze&&!check.checked){wb.cancelAlarm(a.id);status="succeeded";}else status=wb.setAlarmEnabled(a.id,check.checked);if(status!=="succeeded"){check.checked=!!a.enabled;showAlarmsError("Alarm "+status);}else showAlarmsError("");refreshAlarmsUi(true);});
           if(a.isSnooze){time.disabled=true;details.replaceWith(details.cloneNode(true));}
           card.append(time,details,skip,toggle);
+          if(!a.isSnooze&&wb?.duplicateAlarm){
+            card.title="Hold to duplicate alarm";
+            let hold=null,held=false,startX=0,startY=0;
+            const cancelHold=()=>{if(hold!==null){clearTimeout(hold);hold=null;}};
+            const duplicate=()=>{
+              cancelHold();held=true;
+              if(!window.confirm("Duplicate "+aLabel+"? The copy starts disabled."))return;
+              const status=wb.duplicateAlarm(a.id);
+              if(status==="succeeded"){showToast("Alarm duplicated (disabled)");refreshAlarmsUi(true);}
+              else showAlarmsError("Duplicate "+status);
+            };
+            card.addEventListener("pointerdown",e=>{if(e.button!==0||e.target.closest("label,.alarm-skip"))return;held=false;startX=e.clientX;startY=e.clientY;hold=setTimeout(duplicate,650);});
+            card.addEventListener("pointermove",e=>{if(Math.abs(e.clientX-startX)>12||Math.abs(e.clientY-startY)>12)cancelHold();});
+            for(const evt of ["pointerup","pointercancel","pointerleave"])card.addEventListener(evt,cancelHold);
+            card.addEventListener("click",e=>{if(held){e.preventDefault();e.stopImmediatePropagation();held=false;}},true);
+            card.addEventListener("contextmenu",e=>{e.preventDefault();if(!held)duplicate();});
+          }
           alarmsList.append(wrapSwipeCard(card,aLabel,()=>{wb?.cancelAlarm?.(a.id);refreshAlarmsUi(true);}));
         }
       } catch (_) {showAlarmsError("Could not load alarm state.");}
@@ -1325,8 +1351,8 @@
       if(total<1||total>86400){showTimerError("Enter a duration between 1 second and 24 hours.");return;}
       if(!wb?.saveTimerJson){showTimerError("Native timer scheduler is unavailable.");return;}
       const status=wb.saveTimerJson(JSON.stringify({id:editingTimer?.id||"",seconds:total,label:$("input-timer-label").value.trim()||"Timer"}));
-      if(status!=="succeeded"){showTimerError(status==="denied"?"Allow notifications in Settings first.":"Timer could not be started.");return;}
-      closeTimerEditor();refreshAlarmsUi(true);showToast(editingTimer?"Timer updated":"Timer started");
+      if(status!=="succeeded"){showTimerError(status==="denied"?"Allow exact alarms and notifications in Settings first.":"Timer could not be started.");return;}
+      const wasEditing=!!editingTimer;closeTimerEditor();refreshAlarmsUi(true);showToast(wasEditing?"Timer updated":"Timer started");
     });
     $("btn-editor-back").addEventListener("click",closeEditor);
     $("btn-editor-cancel").addEventListener("click",closeEditor);
@@ -1334,7 +1360,9 @@
     $("alarm-volume").addEventListener("input",()=> { $("alarm-volume-label").textContent=$("alarm-volume").value+"%";refreshEditorSummary(); });
     $("alarm-enabled").addEventListener("change",refreshEditorSummary);
     $("alarm-snooze").addEventListener("change",refreshEditorSummary);$("alarm-vibrate").addEventListener("change",refreshEditorSummary);
-    $("alarm-spotify").addEventListener("change",()=>{$("alarm-spotify-uri").disabled=!$("alarm-spotify").checked;});
+    $("alarm-spotify").addEventListener("change",()=>{$("alarm-spotify-uri").disabled=!$("alarm-spotify").checked;if($("alarm-spotify").checked){$("alarm-youtube").checked=false;$("alarm-youtube-uri").disabled=true;}});
+    $("alarm-youtube").addEventListener("change",()=>{$("alarm-youtube-uri").disabled=!$("alarm-youtube").checked;if($("alarm-youtube").checked){$("alarm-spotify").checked=false;$("alarm-spotify-uri").disabled=true;}});
+    $("btn-alarm-mp3").addEventListener("click",()=>{if(!wb?.chooseAlarmMp3){showEditorError("Native MP3 picker is unavailable.");return;}pickRequest=String(Date.now())+Math.random().toString(36);wb.chooseAlarmMp3(pickRequest);});
     inputAlarmTime.addEventListener("change",()=>{for(const field of $("alarm-days").querySelectorAll('input[type="time"]'))if(field.dataset.custom!=="yes")field.value=inputAlarmTime.value;refreshEditorSummary();});
     $("btn-alarm-tone").addEventListener("click",()=>{if(!wb?.chooseAlarmTone){showEditorError("Native ringtone picker is unavailable.");return;}pickRequest=String(Date.now())+Math.random().toString(36);wb.chooseAlarmTone(activeToneUri,pickRequest);});
 
@@ -1420,13 +1448,14 @@
         if(!wb?.saveAlarmJson){showEditorError("Native alarm scheduler is unavailable.");return;}
         const payload={id:editing?.id||"",hour,minute,label:inputAlarmLabel.value.trim(),enabled:$("alarm-enabled").checked,repeatMask:mask,dayMinutes,
           toneUri:activeToneUri,toneTitle:activeToneTitle,volume:Number($("alarm-volume").value),snoozeMinutes:Number($("alarm-snooze").value),vibrate:$("alarm-vibrate").checked,
-          openSpotify:$("alarm-spotify").checked,spotifyUri:$("alarm-spotify-uri").value.trim()};
+          openSpotify:$("alarm-spotify").checked,spotifyUri:$("alarm-spotify-uri").value.trim(),openYoutube:$("alarm-youtube").checked,youtubeUri:$("alarm-youtube-uri").value.trim()};
         if(payload.openSpotify){
           const raw=payload.spotifyUri;
           const m=raw.match(/^https:\/\/open\.spotify\.com\/(playlist|track)\/([A-Za-z0-9]{22})(?:[?#][^\s]*)?$/i);
           if(m)payload.spotifyUri="spotify:"+m[1].toLowerCase()+":"+m[2];
           if(!/^spotify:(playlist|track):[A-Za-z0-9]{22}$/.test(payload.spotifyUri)){showEditorError("Enter a Spotify playlist or track link.");return;}
         }
+        if(payload.openYoutube&&!/^(?:https:\/\/youtu\.be\/[A-Za-z0-9_-]{11}(?:[?#][^\s]*)?|https:\/\/(?:www\.|m\.)?youtube\.com\/(?:watch\?[^#\s]*v=[A-Za-z0-9_-]{11}(?:[&#][^\s]*)?|playlist\?list=[A-Za-z0-9_-]{10,100}(?:[&#][^\s]*)?))$/.test(payload.youtubeUri)){showEditorError("Enter a YouTube video or playlist share link.");return;}
         let status=wb.saveAlarmJson(JSON.stringify(payload));
         if(status!=="succeeded"){showEditorError(status==="denied"?"Allow exact alarms in Settings first.":"Alarm could not be saved.");return;}
         closeEditor();refreshAlarmsUi(true);showToast("Alarm saved");
@@ -1500,7 +1529,7 @@
 
     refreshDeviceUi({ tryAutoRegister: true });
     refreshAlarmsUi();
-    setInterval(()=>refreshAlarmsUi(), 2000);
+    setInterval(()=>refreshAlarmsUi(), 1000);
   }
   initV03Controls();
 

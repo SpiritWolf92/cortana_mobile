@@ -39,6 +39,10 @@ public class CortanaAlarmStore {
         AlarmManager m=manager(c);
         return m!=null && (Build.VERSION.SDK_INT<Build.VERSION_CODES.S || m.canScheduleExactAlarms());
     }
+    public static boolean canScheduleTimer(Context c) {
+        return canScheduleExact(c) && (Build.VERSION.SDK_INT < 33 ||
+            androidx.core.content.ContextCompat.checkSelfPermission(c, android.Manifest.permission.POST_NOTIFICATIONS)==android.content.pm.PackageManager.PERMISSION_GRANTED);
+    }
     private static JSONArray load(Context c) {
         try { return new JSONArray(prefs(c).getString(KEY_ALARMS,"[]")); } catch(Exception e){ return new JSONArray(); }
     }
@@ -94,7 +98,7 @@ public class CortanaAlarmStore {
         JSONObject old=idx<0?null:a.optJSONObject(idx);String id=o.optString("id");
         try {
             boolean on=o.optBoolean("enabled");
-            if(on && !canScheduleExact(c))return "denied";
+            if(on && !(o.optString("kind").equals("timer")?canScheduleTimer(c):canScheduleExact(c)))return "denied";
             if(on && !schedule(c,o)){if(old!=null&&old.optBoolean("enabled"))schedule(c,old);return "failed";}
             if(!on)cancelPending(c,id);
             if(idx<0)a.put(o);else a.put(idx,o);
@@ -103,6 +107,64 @@ public class CortanaAlarmStore {
             if(old!=null && old.optBoolean("enabled"))schedule(c,old);
         }catch(Exception ex){}
         return "failed";
+    }
+    public static synchronized String scheduleTimer(Context c,String existingId,int seconds,String label){
+        if(seconds<1||seconds>86400)return "failed";
+        if(!canScheduleTimer(c))return "denied";
+        try{
+            JSONArray alarms=load(c);String id=existingId==null?"":existingId.trim();
+            int idx=id.isEmpty()?-1:index(alarms,id);
+            if(idx>=0 && !"timer".equals(alarms.getJSONObject(idx).optString("kind")))return "failed";
+            if(!id.isEmpty()&&idx<0&&!ReminderReceiver.isLegacyTimer(c,id))return "failed";
+            if(id.isEmpty())id=newId();
+            String clean=label==null?"":label.trim();
+            if(clean.isEmpty())clean="Timer";
+            if(clean.length()>80)clean=clean.substring(0,80);
+            long trigger=System.currentTimeMillis()+seconds*1000L;
+            Calendar cal=Calendar.getInstance();cal.setTimeInMillis(trigger);
+            JSONObject o=new JSONObject().put("id",id).put("kind","timer").put("durationSec",seconds)
+                .put("label",clean).put("enabled",true).put("triggerAtMs",trigger).put("hour",cal.get(Calendar.HOUR_OF_DAY))
+                .put("minute",cal.get(Calendar.MINUTE)).put("repeatMask",0).put("skipAtMs",0)
+                .put("volume",100).put("vibrate",true).put("snoozeMinutes",5);
+            String status=replace(c,alarms,idx,o);
+            if("succeeded".equals(status)&&idx<0&&existingId!=null&&!existingId.trim().isEmpty())ReminderReceiver.cancel(c,id);
+            return status;
+        }catch(Exception e){return "failed";}
+    }
+    public static synchronized boolean cancelTimer(Context c,String id){
+        JSONObject o=find(c,id);
+        if(o==null||!"timer".equals(o.optString("kind")))return false;
+        cancelAlarm(c,id);return true;
+    }
+    public static synchronized String duplicateAlarm(Context c,String id){
+        try{
+            JSONArray alarms=load(c);int idx=index(alarms,id);
+            if(idx<0)return "failed";
+            JSONObject original=alarms.getJSONObject(idx);
+            if("timer".equals(original.optString("kind"))||original.optBoolean("isSnooze"))return "failed";
+            JSONObject copy=new JSONObject(original.toString());
+            copy.put("id",newId());copy.put("enabled",false);copy.put("skipAtMs",0);copy.remove("scheduleError");
+            copy.put("triggerAtMs",next(copy,System.currentTimeMillis()+1000));
+            return replace(c,alarms,-1,copy);
+        }catch(Exception e){return "failed";}
+    }
+    // Explicit voice skip never toggles a skipped occurrence back on.
+    public static synchronized String skipByVoice(Context c,String target){
+        JSONArray a=load(c);String wanted=target==null?"":target.trim().toLowerCase(Locale.US);
+        java.util.ArrayList<JSONObject> matches=new java.util.ArrayList<>();
+        for(int i=0;i<a.length();i++){
+            JSONObject o=a.optJSONObject(i);
+            if(o==null||!o.optBoolean("enabled")||o.optInt("repeatMask")==0||o.optBoolean("isSnooze"))continue;
+            String label=o.optString("label").trim().toLowerCase(Locale.US);
+            String clock=String.format(Locale.US,"%02d:%02d",o.optInt("hour"),o.optInt("minute"));
+            String shortClock=clock.startsWith("0")?clock.substring(1):clock;
+            String clock12=OfflineCommandParser.formatClock(o.optInt("hour"),o.optInt("minute"),false).toLowerCase(Locale.US);
+            if(wanted.isEmpty()||wanted.equals(label)||wanted.equals(clock)||wanted.equals(shortClock)||wanted.equals(clock12))matches.add(o);
+        }
+        if(matches.size()!=1)return matches.isEmpty()?"not_found":"clarify";
+        JSONObject o=matches.get(0);
+        if(o.optLong("skipAtMs",0)>System.currentTimeMillis())return "already_skipped";
+        return skipNext(c,o.optString("id"));
     }
     public static synchronized String scheduleDailyOrNext(Context c,int h,int m,String label){
         return scheduleDailyOrNext(c, h, m, label, 0);
@@ -144,7 +206,11 @@ public class CortanaAlarmStore {
             boolean openSpotify=in.optBoolean("openSpotify",false);
             String spotify=SpotifyLink.normalize(in.optString("spotifyUri",""));
             if(openSpotify&&!spotify.matches("spotify:(playlist|track):[A-Za-z0-9]{22}"))return "failed";
+            boolean openYoutube=in.optBoolean("openYoutube",false);
+            String youtube=YouTubeLink.normalize(in.optString("youtubeUri",""));
+            if(openYoutube&&(youtube.isEmpty()||openSpotify))return "failed";
             JSONObject o=new JSONObject();
+            o.put("openYoutube",openYoutube);o.put("youtubeUri",openYoutube?youtube:"");
             o.put("openSpotify",openSpotify);o.put("spotifyUri",openSpotify?spotify:"");
             o.put("id",id);o.put("hour",h);o.put("minute",m);o.put("repeatMask",mask);o.put("dayMinutes",times);
             o.put("label",label);o.put("enabled",in.optBoolean("enabled",true));o.put("toneUri",tone);o.put("toneTitle",title);
@@ -183,7 +249,7 @@ public class CortanaAlarmStore {
     public static synchronized boolean snooze(Context c,String oldId,String label,int minutes){
         if(!canScheduleExact(c))return false;
         try{
-            JSONObject src=settings(c,oldId),o=new JSONObject(src.toString());String id="snz_"+newId();
+            JSONObject src=settings(c,oldId),o=new JSONObject(src.toString());if("timer".equals(src.optString("kind")))return false;String id="snz_"+newId();
             long t=System.currentTimeMillis()+Math.max(1,Math.min(60,minutes))*60000L;
             Calendar cal=Calendar.getInstance();cal.setTimeInMillis(t);
             o.put("id",id);o.put("isSnooze",true);o.put("repeatMask",0);o.put("skipAtMs",0);o.put("enabled",true);
@@ -207,8 +273,7 @@ public class CortanaAlarmStore {
                 o.put("skipAtMs",0);o.put("triggerAtMs",next(o,Math.max(System.currentTimeMillis(),t)+1000));
                 if(!schedule(c,o)){o.put("enabled",false);o.put("scheduleError","Unable to schedule next occurrence");}
             }else o.put("enabled",false);
-            save(c,a);
-            return true;
+            return save(c,a);
         }catch(Exception e){return false;}
     }
     public static synchronized void restoreAll(Context c){
@@ -218,7 +283,10 @@ public class CortanaAlarmStore {
             JSONObject o=a.optJSONObject(i);if(o==null||!o.optBoolean("enabled"))continue;
             try{
                 if(o.optInt("repeatMask",0)>0)o.put("triggerAtMs",next(o,now+1000));
-                else if(o.optLong("triggerAtMs",0)<=now+1000){o.put("enabled",false);continue;}
+                else if(o.optLong("triggerAtMs",0)<=now+1000){
+                    if("timer".equals(o.optString("kind")))o.put("triggerAtMs",now+1500);
+                    else{o.put("enabled",false);continue;}
+                }
                 if(!schedule(c,o)){o.put("enabled",false);o.put("scheduleError","Failed to restore alarm");}
             }catch(Exception ignored){}
         }

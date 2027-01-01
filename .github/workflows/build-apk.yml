@@ -41,6 +41,7 @@ jobs:
           python3 tests/test_v035.py
           python3 tests/test_v036.py
           python3 tests/test_v037.py
+          python3 tests/test_schedule_v038.py
           npm run test:ui
           node tests/test_api_v034.cjs
           for f in www/js/*.js; do node --check "$f"; done
@@ -940,20 +941,29 @@ jobs:
                           String id = obj.optString("id", "");
                           int seconds = obj.optInt("seconds", 0);
                           String label = obj.optString("label", "Timer");
-                          return ReminderReceiver.scheduleLabeledTimer(context, id, seconds, label);
+                          return CortanaAlarmStore.scheduleTimer(context, id, seconds, label);
                       } catch (Exception e) {
                           return "failed";
                       }
                   }
 
                   @JavascriptInterface
-                  public boolean cancelTimer(String id) { return ReminderReceiver.cancel(context, id); }
+                  public boolean cancelTimer(String id) { return CortanaAlarmStore.cancelTimer(context,id)||ReminderReceiver.cancel(context,id); }
 
                   @JavascriptInterface
                   public String setAlarmEnabled(String id, boolean enabled) { return CortanaAlarmStore.setEnabled(context,id,enabled); }
 
                   @JavascriptInterface
                   public String skipNextAlarm(String id) { return CortanaAlarmStore.skipNext(context,id); }
+
+                  @JavascriptInterface
+                  public String duplicateAlarm(String id) { return CortanaAlarmStore.duplicateAlarm(context,id); }
+
+                  @JavascriptInterface
+                  public void chooseAlarmMp3(String requestId) {
+                      MainActivity a=activity.get();
+                      if(a!=null)a.runOnUiThread(()->a.pickAlarmMp3(requestId));
+                  }
 
                   @JavascriptInterface
                   public void chooseAlarmTone(String existing, String requestId) {
@@ -1023,15 +1033,8 @@ jobs:
                           out.put("status", status);
                           out.put("latencyMs", elapsedMs);
                           out.put("authority", "local");
-                          String replyText;
-                          boolean ok = "succeeded".equals(status);
-                          if (ok) {
-                              replyText = cmd.confirmationText;
-                          } else if ("denied".equals(status)) {
-                              replyText = "Permission denied for " + cmd.action + " on this phone.";
-                          } else {
-                              replyText = "Couldn't run " + cmd.action + " locally (" + status + ").";
-                          }
+                          boolean ok = "succeeded".equals(status)||"already_skipped".equals(status)||"clarify".equals(status);
+                          String replyText=OfflineCommandParser.localResultMessage(cmd,status);
                           out.put("reply", replyText);
                           dispatchLocalFeedbackAsync(replyText, ok);
                       } catch (Throwable e) {
@@ -2027,18 +2030,18 @@ jobs:
                           java.text.SimpleDateFormat sdf = new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US);
                           sdf.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
                           data.put("expiresAt", sdf.format(new java.util.Date(System.currentTimeMillis() + 60_000L)));
-                          if (!actionRouter.getCurrentlyPermittedCapabilities().contains(cmd.action)) {
+                          if (!"alarm.skip_next".equals(cmd.action) && !actionRouter.getCurrentlyPermittedCapabilities().contains(cmd.action)) {
                               confirmLocal("Permission denied for " + cmd.action + ".", false);
                               return "Permission denied";
                           }
                           String status = executeOfflineViaRouter(cmd);
-                          if ("succeeded".equals(status)) {
-                              confirmLocal(cmd.confirmationText, true);
+                          if ("succeeded".equals(status)||"already_skipped".equals(status)||"clarify".equals(status)) {
+                              confirmLocal(OfflineCommandParser.localResultMessage(cmd,status), true);
                               localCommandCompletedThisTurn = true;
                               dismissedThisTurn = true;
                               return null;
                           }
-                          confirmLocal("Couldn't run that command: " + status + ".", false);
+                          confirmLocal(OfflineCommandParser.localResultMessage(cmd,status), false);
                           return "Offline: " + status;
                       } catch (Exception e) {
                           confirmLocal("Offline command failed.", false);
@@ -2054,8 +2057,8 @@ jobs:
                           if ("reminder.set".equals(cmd.action)) {
                               return ReminderReceiver.schedule(this, cmd.arguments.getInt("seconds"), cmd.arguments.getString("text"));
                           }
-                          if ("timer.set".equals(cmd.action) && !cmd.arguments.optString("label", "").isEmpty()) {
-                              return ReminderReceiver.scheduleLabeledTimer(this, cmd.arguments.getInt("seconds"), cmd.arguments.getString("label"));
+                          if ("timer.set".equals(cmd.action)) {
+                              return CortanaAlarmStore.scheduleTimer(this,"",cmd.arguments.getInt("seconds"),cmd.arguments.optString("label",""));
                           }
                           // Reuse ActionRouter for all other allowlisted handlers via temporary offline grant.
                           JSONObject data = new JSONObject();
@@ -2112,15 +2115,15 @@ jobs:
                                   .putLong(WidgetBridge.KEY_LAST_LOCAL_MS, elapsedLocal)
                                   .putString(WidgetBridge.KEY_LAST_AUTHORITY, "local")
                                   .apply();
-                              if ("succeeded".equals(status)) {
-                                  confirmLocal(fastCmd.confirmationText, true);
+                              if ("succeeded".equals(status)||"already_skipped".equals(status)||"clarify".equals(status)) {
+                                  confirmLocal(OfflineCommandParser.localResultMessage(fastCmd,status), true);
                                   // Restore idle cleanly after local confirmation; never loop into follow-up capture
                                   // over TTS playback or forward a completed local command to the server.
                                   localCommandCompletedThisTurn = true;
                                   dismissedThisTurn = true;
                                   return null;
                               }
-                              confirmLocal("Couldn't run that command: " + status + ".", false);
+                              confirmLocal(OfflineCommandParser.localResultMessage(fastCmd,status), false);
                               return "Local: " + status;
                           }
                           if(!reachabilityChecked)serverReachable=isServerReachableBeforeSend(baseUrl);
@@ -2585,6 +2588,7 @@ jobs:
               public class MainActivity extends BridgeActivity {
                   private static final int REQ_MEDIA = 1001;
                   private static final int REQ_ALARM_TONE = 1003;
+                  private static final int REQ_ALARM_MP3 = 1004;
                   private String toneRequestId = "";
 
                   public void pickAlarmTone(String existing, String requestId) {
@@ -2600,6 +2604,15 @@ jobs:
                       } catch (Exception e) { saveToneResult(null, false); }
                   }
 
+                  public void pickAlarmMp3(String requestId) {
+                      toneRequestId=requestId==null?"":requestId;
+                      try {
+                          Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("audio/mpeg");
+                          i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+                          startActivityForResult(i,REQ_ALARM_MP3);
+                      } catch(Exception e){saveToneResult(null,false);}
+                  }
+
                   private void saveToneResult(Uri uri, boolean selected) {
                       try {
                           org.json.JSONObject result = new org.json.JSONObject();
@@ -2607,8 +2620,12 @@ jobs:
                           result.put("uri", uri == null ? "" : uri.toString());
                           String title = "System alarm";
                           if (uri != null) {
-                              android.media.Ringtone r = android.media.RingtoneManager.getRingtone(this, uri);
-                              if (r != null) title = r.getTitle(this);
+                              if(uri.getAuthority()!=null){
+                                  try(android.database.Cursor cursor=getContentResolver().query(uri,new String[]{android.provider.OpenableColumns.DISPLAY_NAME},null,null,null)){
+                                      if(cursor!=null&&cursor.moveToFirst()&&cursor.getString(0)!=null)title=cursor.getString(0);
+                                  }catch(Exception ignored){}
+                              }
+                              if("System alarm".equals(title)){android.media.Ringtone r = android.media.RingtoneManager.getRingtone(this, uri);if(r!=null)title=r.getTitle(this);}
                           }
                           result.put("title", title);
                           getSharedPreferences(CortanaAlarmStore.PREFS, MODE_PRIVATE).edit()
@@ -2622,6 +2639,15 @@ jobs:
                       if (requestCode == REQ_ALARM_TONE) {
                           Uri picked = data == null ? null : data.getParcelableExtra(android.media.RingtoneManager.EXTRA_RINGTONE_PICKED_URI);
                           saveToneResult(picked, resultCode == RESULT_OK);
+                      } else if(requestCode==REQ_ALARM_MP3) {
+                          Uri picked=data==null?null:data.getData();boolean selected=false;
+                          if(resultCode==RESULT_OK&&picked!=null&&"content".equals(picked.getScheme())){
+                              try {
+                                  getContentResolver().takePersistableUriPermission(picked,Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                                  try(java.io.InputStream stream=getContentResolver().openInputStream(picked)){selected=stream!=null;}
+                              }catch(Exception ignored){}
+                          }
+                          saveToneResult(selected?picked:null,selected);
                       }
                   }
 

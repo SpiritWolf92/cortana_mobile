@@ -32,6 +32,8 @@ public class AlarmRingingService extends Service {
 
     private MediaPlayer player;
     private Vibrator vibrator;
+    private SpotifyAlarmSession spotifySession;
+    private final java.util.ArrayDeque<Intent> pendingRings=new java.util.ArrayDeque<>();
     private String currentId = "";
     private String currentLabel = "Cortana Alarm";
 
@@ -43,10 +45,7 @@ public class AlarmRingingService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         String action = intent != null ? intent.getAction() : "";
-        if(ACTION_SPOTIFY_STATE.equals(action)){
-            if(validAction(intent)){if(intent.getBooleanExtra("verified",false)){if(player!=null){try{player.release();}catch(Exception ignored){}player=null;}}else if(player==null)startRinging();}
-            return START_NOT_STICKY;
-        }
+        if(ACTION_SPOTIFY_STATE.equals(action))return START_NOT_STICKY; // legacy activity cannot assert playback
         if (ACTION_DISMISS.equals(action)) {
             if (!validAction(intent)) return START_NOT_STICKY;
             stopAlarmAndSelf();
@@ -56,6 +55,16 @@ public class AlarmRingingService extends Service {
             if (!validAction(intent)) return START_NOT_STICKY;
             int minutes = CortanaAlarmStore.settings(this, currentId).optInt("snoozeMinutes", 5);
             if (CortanaAlarmStore.snooze(this, currentId, currentLabel, minutes)) stopAlarmAndSelf();
+            return START_NOT_STICKY;
+        }
+        if(!ACTION_START.equals(action)) {if(currentId.isEmpty())stopSelf();return START_NOT_STICKY;}
+        String incoming=intent.getStringExtra(CortanaAlarmStore.EXTRA_ALARM_ID);
+        if(incoming==null||incoming.isEmpty()){if(currentId.isEmpty())stopSelf();return START_NOT_STICKY;}
+        if(!currentId.isEmpty()){
+            if(!currentId.equals(incoming)){
+                boolean queued=false;for(Intent i:pendingRings)if(incoming.equals(i.getStringExtra(CortanaAlarmStore.EXTRA_ALARM_ID)))queued=true;
+                if(!queued)pendingRings.add(new Intent(intent));
+            }
             return START_NOT_STICKY;
         }
         currentId = intent != null && intent.getStringExtra(CortanaAlarmStore.EXTRA_ALARM_ID) != null
@@ -76,10 +85,9 @@ public class AlarmRingingService extends Service {
             try { startForeground(NOTIF_ID, notif); } catch (Exception ignored) {}
         }
         startRinging();
-        // The independent system tone remains the authority; deep-linking does not prove playback.
-        // Spotify needs an authorized App Remote session to start actual playback.
-        // A deep link only opens content, and background launches may be blocked.
-        // Keep local alarm independent; the alarm activity offers an explicit Open Spotify action.
+        // Verify actual Spotify playback even when Android does not open the full-screen activity.
+        // Never silence the independent local tone merely because a deep link or play request succeeded.
+        startSpotifyIfConfigured();
         return START_NOT_STICKY;
     }
 
@@ -95,6 +103,25 @@ public class AlarmRingingService extends Service {
         return new Intent(Intent.ACTION_VIEW,Uri.parse(uri)).setPackage("com.spotify.music").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
     }
 
+    private Intent youtubeIntent(){
+        org.json.JSONObject cfg=CortanaAlarmStore.settings(this,currentId);
+        String uri=YouTubeLink.normalize(cfg.optString("youtubeUri",""));
+        if(!cfg.optBoolean("openYoutube",false)||uri.isEmpty())return null;
+        return new Intent(Intent.ACTION_VIEW,Uri.parse(uri)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+    }
+    private boolean isTimer(){return "timer".equals(CortanaAlarmStore.settings(this,currentId).optString("kind"));}
+    private void startSpotifyIfConfigured(){
+        org.json.JSONObject cfg=CortanaAlarmStore.settings(this,currentId);
+        String uri=SpotifyLink.normalize(cfg.optString("spotifyUri",""));
+        if(!cfg.optBoolean("openSpotify",false)||uri.isEmpty()||!networkValidated())return;
+        String id=currentId;
+        spotifySession=new SpotifyAlarmSession(this,uri,(verified,status)->{
+            if(!id.equals(currentId)||spotifySession==null)return;
+            if(verified){if(player!=null){try{player.release();}catch(Exception ignored){}player=null;}}
+            else if(player==null)startRinging();
+        });
+        spotifySession.start();
+    }
     private boolean networkValidated() {
         try {
             android.net.ConnectivityManager cm=(android.net.ConnectivityManager)getSystemService(Context.CONNECTIVITY_SERVICE);
@@ -154,7 +181,11 @@ public class AlarmRingingService extends Service {
     }
 
     private void stopAlarmAndSelf() {
+        if(spotifySession!=null){SpotifyAlarmSession old=spotifySession;spotifySession=null;old.close(true);}
         stopMedia();
+        if(isTimer())CortanaAlarmStore.cancelTimer(this,currentId);
+        currentId="";
+        if(!pendingRings.isEmpty()){onStartCommand(pendingRings.removeFirst(),0,0);return;}
         CortanaAlarmStore.setRingingState(this, "", "");
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             stopForeground(STOP_FOREGROUND_REMOVE);
@@ -166,6 +197,7 @@ public class AlarmRingingService extends Service {
 
     @Override
     public void onDestroy() {
+        if(spotifySession!=null){spotifySession.close(true);spotifySession=null;}
         stopMedia();
         CortanaAlarmStore.setRingingState(this, "", "");
         super.onDestroy();
@@ -199,18 +231,19 @@ public class AlarmRingingService extends Service {
 
         NotificationCompat.Builder builder = new NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
-            .setContentTitle("Cortana Alarm")
+            .setContentTitle(isTimer()?"Cortana Timer":"Cortana Alarm")
             .setContentText(label)
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setOngoing(true)
             .setContentIntent(openPi)
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop", dismissPi)
-            .addAction(android.R.drawable.ic_popup_reminder, "Snooze " + CortanaAlarmStore.settings(this,currentId).optInt("snoozeMinutes",5) + "m", snoozePi);
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop", dismissPi);
+        if(!isTimer())builder.addAction(android.R.drawable.ic_popup_reminder, "Snooze " + CortanaAlarmStore.settings(this,currentId).optInt("snoozeMinutes",5) + "m", snoozePi);
         NotificationManager nm=getSystemService(NotificationManager.class);
         if (Build.VERSION.SDK_INT < 34 || (nm!=null && nm.canUseFullScreenIntent())) builder.setFullScreenIntent(openPi,true);
         Intent spotify=spotifyIntent();
         if(spotify!=null) builder.addAction(android.R.drawable.ic_media_play,"Open Spotify",PendingIntent.getActivity(this,4,spotify,flags));
+        Intent youtube=youtubeIntent();if(youtube!=null)builder.addAction(android.R.drawable.ic_media_play,"Open YouTube",PendingIntent.getActivity(this,5,youtube,flags));
         return builder.build();
     }
 }

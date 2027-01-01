@@ -141,6 +141,16 @@ public class OfflineCommandParser {
         if (MULTI_STEP_RE.matcher(s).find()) return null;
 
         try {
+            // Strict local-only skip. Generic skip requests require a unique repeating alarm.
+            Matcher skip=Pattern.compile("^skip\\s+(?:the\\s+|my\\s+)?(?:next\\s+)?alarm(?:\\s+(?:called|named|for|at)\\s+(.+))?$").matcher(s);
+            Matcher named=Pattern.compile("^skip\\s+(?:the\\s+|my\\s+)?(?:next\\s+)?(.{1,80})\\s+alarm$").matcher(s);
+            if(skip.matches()||named.matches()){
+                String target=skip.matches()?skip.group(1):named.group(1);
+                if(target==null)target="";
+                JSONObject args=new JSONObject().put("target",target.trim());
+                return new ParsedCommand("alarm.skip_next",args,"Skipped the next alarm occurrence.");
+            }
+
             Matcher tm = TIMER_RE.matcher(s);
             if (tm.matches()) {
                 int sec = parseDurationSeconds(tm.group(1), tm.group(2));
@@ -273,6 +283,18 @@ public class OfflineCommandParser {
         return null;
     }
 
+    public static String localResultMessage(ParsedCommand cmd,String status){
+        if("succeeded".equals(status))return cmd.confirmationText;
+        if("alarm.skip_next".equals(cmd.action)){
+            if("clarify".equals(status))return "Which repeating alarm should I skip? Say its exact label or time.";
+            if("not_found".equals(status))return "No matching enabled repeating alarm was found.";
+            if("already_skipped".equals(status))return "That alarm's next occurrence is already skipped.";
+        }
+        if("denied".equals(status)&&"timer.set".equals(cmd.action))return "Allow exact alarms and notifications in Settings first.";
+        if("denied".equals(status))return "Permission denied for "+cmd.action+" on this phone.";
+        return "Couldn't run "+cmd.action+" locally ("+status+").";
+    }
+
     private static int parseDurationSeconds(String rawNum, String unit) {
         if (rawNum == null || unit == null) return -1;
         String n = rawNum.trim().toLowerCase(Locale.US);
@@ -287,7 +309,7 @@ public class OfflineCommandParser {
         }
         int val = parseSpokenOrDigitInt(n);
         if (val < 1) return -1;
-        return val * mult;
+        return val > Integer.MAX_VALUE / mult ? -1 : val * mult;
     }
 
     private static int parseSpokenOrDigitInt(String raw) {

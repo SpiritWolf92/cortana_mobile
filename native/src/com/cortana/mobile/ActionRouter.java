@@ -35,7 +35,7 @@ public class ActionRouter {
      */
     public List<String> getCurrentlyPermittedCapabilities() {
         List<String> out = new ArrayList<>();
-        out.add("timer.set");
+        if (CortanaAlarmStore.canScheduleTimer(context)) out.add("timer.set");
         if (CortanaAlarmStore.canScheduleExact(context)) {
             out.add("alarm.set");
         }
@@ -77,7 +77,7 @@ public class ActionRouter {
         }
 
         // Session scope isolation
-        if (!activeSessionId.isEmpty() && !sessionId.isEmpty() && !activeSessionId.equals(sessionId)) {
+        if (activeSessionId == null || activeSessionId.trim().isEmpty() || sessionId.isEmpty() || !activeSessionId.equals(sessionId)) {
             return "denied";
         }
 
@@ -97,7 +97,7 @@ public class ActionRouter {
         }
 
         // Mark seen right before execution so a crash/reconnect never executes twice.
-        protocol.markActionSeen(id);
+        if (!protocol.claimActionId(id)) return "failed";
 
         switch (action) {
             case "timer.set":
@@ -128,6 +128,7 @@ public class ActionRouter {
         String action = data.optString("action", "").trim();
         JSONObject args = data.optJSONObject("arguments");
         if (action.isEmpty() || args == null) return "failed";
+        if ("alarm.skip_next".equals(action)) return CortanaAlarmStore.skipByVoice(context,args.optString("target",""));
         if (!getCurrentlyPermittedCapabilities().contains(action)) return "denied";
         switch (action) {
             case "timer.set": return handleTimerSet(args);
@@ -146,27 +147,7 @@ public class ActionRouter {
         int seconds = args.optInt("seconds", -1);
         if (seconds < 1 || seconds > 86400) return "failed";
         String label = args.optString("label", "").trim();
-        if (!label.isEmpty()) {
-            // Contextual labeled timer stays inside Cortana's unified Schedule Hub
-            // (single execution authority, zero duplicate AlarmClock timer).
-            String status = ReminderReceiver.scheduleLabeledTimer(context, seconds, label);
-            if ("succeeded".equals(status)) return "succeeded";
-            if ("denied".equals(status)) return "denied";
-        }
-        try {
-            Intent i = new Intent(AlarmClock.ACTION_SET_TIMER);
-            i.putExtra(AlarmClock.EXTRA_LENGTH, seconds);
-            if (!label.isEmpty()) i.putExtra(AlarmClock.EXTRA_MESSAGE, label);
-            i.putExtra(AlarmClock.EXTRA_SKIP_UI, true);
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            if (i.resolveActivity(context.getPackageManager()) == null) return "unsupported";
-            context.startActivity(i);
-            return "succeeded";
-        } catch (SecurityException se) {
-            return "denied";
-        } catch (Exception e) {
-            return "failed";
-        }
+        return CortanaAlarmStore.scheduleTimer(context, "", seconds, label);
     }
 
     private String handleAlarmSet(JSONObject args) {

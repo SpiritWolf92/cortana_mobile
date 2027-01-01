@@ -35,6 +35,8 @@ public class ReminderReceiver extends BroadcastReceiver {
         String text = intent.getStringExtra(EXTRA_TEXT);
         if (text == null || text.trim().isEmpty()) text = "Timer / Reminder from Cortana";
 
+        JSONObject old=lookup(context,id);
+        if(old!=null&&"timer".equals(old.optString("kind"))&&"succeeded".equals(CortanaAlarmStore.scheduleTimer(context,id,1,text)))return;
         ensureChannel(context);
         NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm != null) {
@@ -68,11 +70,14 @@ public class ReminderReceiver extends BroadcastReceiver {
     }
 
     public static String scheduleLabeledTimer(Context context, String existingId, int seconds, String label) {
-        if (seconds < 1 || seconds > 86400) return "failed";
-        String cleanLabel = (label == null || label.trim().isEmpty()) ? "Timer" : label.trim();
-        if (cleanLabel.length() > 80) cleanLabel = cleanLabel.substring(0, 80);
-        return scheduleInternal(context, existingId, seconds, cleanLabel, "timer");
+        return CortanaAlarmStore.scheduleTimer(context,existingId==null?"":existingId,seconds,label);
     }
+    private static JSONObject lookup(Context c,String id){
+        JSONArray a=loadAll(c);
+        for(int i=0;i<a.length();i++){JSONObject o=a.optJSONObject(i);if(o!=null&&o.optString("id").equals(id))return o;}
+        return null;
+    }
+    public static boolean isLegacyTimer(Context c,String id){JSONObject old=lookup(c,id);return old!=null&&"timer".equals(old.optString("kind"));}
 
     private static synchronized String scheduleInternal(Context context, String existingId, int seconds, String cleanText, String kind) {
         if (Build.VERSION.SDK_INT >= 33
@@ -155,7 +160,8 @@ public class ReminderReceiver extends BroadcastReceiver {
             JSONObject o = arr.optJSONObject(i);
             if (o == null) continue;
             if (o.optLong("triggerAtMs", 0L) <= now) {
-                changed = true;
+                if(!"timer".equals(o.optString("kind")))changed = true;
+                else kept.put(o);
                 continue;
             }
             kept.put(o);

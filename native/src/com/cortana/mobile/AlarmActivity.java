@@ -23,7 +23,7 @@ public final class AlarmActivity extends Activity {
     private TextView time, date, label;
     private String visibleId="";
     private ValueAnimator pulse;
-    private SpotifyAlarmSession spotifySession;
+
     private final Runnable tick=new Runnable(){ public void run(){
         String id=CortanaAlarmStore.getRingingAlarmId(AlarmActivity.this);
         if(id.isEmpty()||!visibleId.equals(id)){finish();return;}
@@ -47,37 +47,38 @@ public final class AlarmActivity extends Activity {
         root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{0xff03121d,0xff082839,0xff03121d}));
         sv.addView(root);setContentView(sv);
         TextView title=text("U N S C   H U B",22,TEXT);title.setBackground(glass(false));title.setPadding(dp(12),dp(15),dp(12),dp(15));root.addView(title,new LinearLayout.LayoutParams(-1,-2));
-        TextView sub=text("ALARM // ACTIVE",17,CYAN);sub.setPadding(0,dp(18),0,dp(8));root.addView(sub);
+        org.json.JSONObject cfg=CortanaAlarmStore.settings(this,visibleId);
+        boolean timer="timer".equals(cfg.optString("kind"));
+        TextView sub=text(timer?"TIMER // COMPLETE":"ALARM // ACTIVE",17,CYAN);sub.setPadding(0,dp(18),0,dp(8));root.addView(sub);
         Orb orb=new Orb();root.addView(orb,new LinearLayout.LayoutParams(-1,dp(220)));
         pulse=ValueAnimator.ofFloat(.6f,1f);pulse.setDuration(950);pulse.setRepeatCount(ValueAnimator.INFINITE);pulse.setRepeatMode(ValueAnimator.REVERSE);pulse.addUpdateListener(v->{orb.glow=(Float)v.getAnimatedValue();orb.invalidate();});pulse.start();
         time=text("",58,TEXT);time.setTypeface(Typeface.create("sans-serif-light",Typeface.NORMAL));time.setSingleLine(true);root.addView(time,new LinearLayout.LayoutParams(-1,-2));
         label=text(CortanaAlarmStore.getRingingAlarmLabel(this),23,TEXT);root.addView(label);
         date=text("",13,0xff92b8cb);date.setPadding(0,dp(9),0,dp(15));root.addView(date);
         int snooze=CortanaAlarmStore.settings(this,visibleId).optInt("snoozeMinutes",5);
-        Button snoozeBtn=button("SNOOZE\n"+snooze+" MIN",true);root.addView(snoozeBtn,row());snoozeBtn.setOnClickListener(v->action(AlarmRingingService.ACTION_SNOOZE));
-        Button dismiss=button("DISMISS",false);root.addView(dismiss,row());dismiss.setOnClickListener(v->action(AlarmRingingService.ACTION_DISMISS));
-        org.json.JSONObject cfg=CortanaAlarmStore.settings(this,visibleId);
+        Button snoozeBtn=button("SNOOZE\n"+snooze+" MIN",true);if(!timer)root.addView(snoozeBtn,row());snoozeBtn.setOnClickListener(v->action(AlarmRingingService.ACTION_SNOOZE));
+        Button dismiss=button(timer?"STOP TIMER":"DISMISS",false);root.addView(dismiss,row());dismiss.setOnClickListener(v->action(AlarmRingingService.ACTION_DISMISS));
         String spotify=SpotifyLink.normalize(cfg.optString("spotifyUri"));
         if(cfg.optBoolean("openSpotify")&&!spotify.isEmpty()){
             Button open=button("OPEN SPOTIFY",false);root.addView(open,row());open.setOnClickListener(v->{
                 try {startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(spotify)).setPackage("com.spotify.music"));}
                 catch(Exception ex){Toast.makeText(this,"Spotify could not open. Alarm stays active.",Toast.LENGTH_LONG).show();}
             });
-            TextView spotifyStatus=text("Connecting Spotify · system tone",12,0xff92b8cb);root.addView(spotifyStatus);
-            spotifySession=new SpotifyAlarmSession(this,spotify,(verified,status)->runOnUiThread(()->{
-                spotifyStatus.setText(status);
-                if(visibleId.equals(CortanaAlarmStore.getRingingAlarmId(this))){
-                    Intent i=new Intent(this,AlarmRingingService.class).setAction(AlarmRingingService.ACTION_SPOTIFY_STATE).putExtra(CortanaAlarmStore.EXTRA_ALARM_ID,visibleId).putExtra("verified",verified);startService(i);
-                }
-            }));
-            spotifySession.start();
+            root.addView(text("System tone remains until Spotify playback is verified.",12,0xff92b8cb));
+        }
+        String youtube=YouTubeLink.normalize(cfg.optString("youtubeUri"));
+        if(cfg.optBoolean("openYoutube")&&!youtube.isEmpty()){
+            Button open=button("OPEN YOUTUBE",false);root.addView(open,row());open.setOnClickListener(v->{
+                try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(youtube)));}
+                catch(Exception ex){Toast.makeText(this,"YouTube could not open. Alarm stays active.",Toast.LENGTH_LONG).show();}
+            });
+            root.addView(text("Open the link explicitly. The local alarm continues until you dismiss it.",12,0xff92b8cb));
         }
         TextView foot=text("LOCAL CORE • OFFLINE READY",12,CYAN);foot.setPadding(0,dp(14),0,0);root.addView(foot);
         tick.run();
     }
     private void action(String action){
         if(!visibleId.equals(CortanaAlarmStore.getRingingAlarmId(this))) {finish();return;}
-        if(spotifySession!=null){spotifySession.close(true);spotifySession=null;startService(new Intent(this,AlarmRingingService.class).setAction(AlarmRingingService.ACTION_SPOTIFY_STATE).putExtra(CortanaAlarmStore.EXTRA_ALARM_ID,visibleId).putExtra("verified",false));}
         Intent i=new Intent(this,AlarmRingingService.class).setAction(action);i.putExtra(CortanaAlarmStore.EXTRA_ALARM_ID,visibleId);startService(i);
         // Poll ring state; failed snooze keeps alarm ringing and screen usable.
     }
@@ -86,7 +87,7 @@ public final class AlarmActivity extends Activity {
     private GradientDrawable glass(boolean bright){GradientDrawable g=new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{bright?0xff113e56:0xff0e2a38,0xff071b29});g.setCornerRadius(dp(10));g.setStroke(dp(1),bright?CYAN:0xff59899e);return g;}
     private Button button(String s,boolean bright){Button b=new Button(this);b.setText(s);b.setTextColor(TEXT);b.setTextSize(23);b.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));b.setBackground(glass(bright));b.setMinHeight(dp(65));b.setPadding(dp(10),dp(9),dp(10),dp(9));return b;}
     private LinearLayout.LayoutParams row(){LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.topMargin=dp(10);return p;}
-    @Override protected void onDestroy(){handler.removeCallbacks(tick);if(pulse!=null)pulse.cancel();if(spotifySession!=null){spotifySession.close(true);spotifySession=null;if(visibleId.equals(CortanaAlarmStore.getRingingAlarmId(this)))startService(new Intent(this,AlarmRingingService.class).setAction(AlarmRingingService.ACTION_SPOTIFY_STATE).putExtra(CortanaAlarmStore.EXTRA_ALARM_ID,visibleId).putExtra("verified",false));}super.onDestroy();}
+    @Override protected void onDestroy(){handler.removeCallbacks(tick);if(pulse!=null)pulse.cancel();super.onDestroy();}
     private final class Orb extends View {
         final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);float glow=1f;
         Orb(){super(AlarmActivity.this);setContentDescription("Pulsing cyan alarm orb");}

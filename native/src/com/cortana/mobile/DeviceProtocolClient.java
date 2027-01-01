@@ -148,18 +148,18 @@ public class DeviceProtocolClient {
         return loadSeenIds().contains(actionId);
     }
 
-    public synchronized void markActionSeen(String actionId) {
-        if (actionId == null || actionId.isEmpty()) return;
-        LinkedHashSet<String> ids = loadSeenIds();
-        ids.remove(actionId);
-        ids.add(actionId);
-        while (ids.size() > MAX_DEDUP_IDS) {
-            String first = ids.iterator().next();
-            ids.remove(first);
+    // All bridge and widget instances share the same process lock and persist before execution.
+    private static final Object CLAIM_LOCK = new Object();
+    public boolean claimActionId(String actionId) {
+        if (actionId == null || actionId.isEmpty()) return false;
+        synchronized (CLAIM_LOCK) {
+            LinkedHashSet<String> ids = loadSeenIds();
+            if (!ids.add(actionId)) return false;
+            while (ids.size() > MAX_DEDUP_IDS) ids.remove(ids.iterator().next());
+            JSONArray arr = new JSONArray();
+            for (String id : ids) arr.put(id);
+            return prefs.edit().putString(KEY_SEEN_ACTION_IDS, arr.toString()).commit();
         }
-        JSONArray arr = new JSONArray();
-        for (String s : ids) arr.put(s);
-        prefs.edit().putString(KEY_SEEN_ACTION_IDS, arr.toString()).apply();
     }
 
     private LinkedHashSet<String> loadSeenIds() {
