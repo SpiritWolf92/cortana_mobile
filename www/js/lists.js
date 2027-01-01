@@ -145,7 +145,7 @@
   function close() {
     clearConfirm();hideName();editingItem=null;itemInput.value="";panel.classList.add("hidden");returnFocus?.focus?.();
   }
-  for(const id of ["btn-landing-lists","btn-schedule-lists"])$(id)?.addEventListener("click",open);
+  $("btn-schedule-lists")?.addEventListener("click",open);
   $("btn-close-lists").addEventListener("click",close);
   // Lists is topmost, including when opened from Schedule. Preserve the original Android back behavior below it.
   const previousBack=window.CortanaBackHandler;

@@ -699,6 +699,7 @@
   }
 
   async function toggleMic() {
+    if(offlineMode && window.CortanaTerminal && !window.CortanaTerminal.isSpeechReady()) { showToast("Local speech unavailable. Return to terminal and retry initialization.");return; }
     if(startingRecorder)return;
     if (activeRecorder) {
       el.btnMic.classList.remove("recording");
@@ -960,11 +961,12 @@
   syncWidgetPrefs();
   updateVoiceToggleUI();
   switchScreen("landing");
-  $("landing-core").textContent = window.CortanaWidget ? "ONLINE" : "UNAVAILABLE";
+  $("landing-core").textContent = "CHECKING";
   renderUnifiedStatus();
   window.CortanaTerminal?.start({bridge:window.CortanaWidget,hasPairing:Boolean(pairing),probeLink:async()=>{const saved=pairing;if(!saved)return false;try{await api.fetchStatus(saved.url,saved.token);return pairing===saved;}catch(_){return false;}}});
-  $("btn-initialize-link").addEventListener("click", () => { offlineMode=false; enterChat(); });
+  $("btn-initialize-link").addEventListener("click", () => { if($("btn-initialize-link").disabled)return; offlineMode=false; enterChat(); });
   $("btn-offline-console").addEventListener("click", () => {
+    if($("btn-offline-console").disabled)return;
     offlineMode=true; disconnectWs(); httpReachable=false; setConn("offline","Offline");
     switchScreen("chat"); el.telemetry1.textContent="Local core ready · Offline console"; el.telemetry2.textContent="No PC requests in this console";
     updateVoiceToggleUI(); v03RefreshUi();

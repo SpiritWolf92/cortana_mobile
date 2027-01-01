@@ -75,3 +75,7 @@ Run regression checks: `python tests/test_v033.py`, existing protocol/offline/v0
 - Persistent offline checklists, local MP3 alarm tones, validated YouTube opens by explicit tap, and Spotify playback verification with system tone fallback. Online media playback depends on the installed app/account/network; no remote audio extraction or guaranteed autoplay.
 - Scoped device registration, 401 re-registration without replay, originating HTTP-stream actions, safe noise-only filtering, natural flashlight aliases, city/state-only context after explicit consent, and accurate battery optimization badge.
 - Device acceptance is still required after CI: actual ringing, reboot, permissions, wake, media playback and location permission/freshness/opt-out.
+
+## v0.3.9 — Terminal polish
+
+Removes redundant landing labels and Lists shortcut (Lists remains inside Schedule). The boot panel uses natural scrollable flow instead of flex compression; real Chromium geometry tests verify five viewports. Initialize Link and Offline Console remain disabled until real speech warmup and the link probe finish. If speech fails explicitly, local text-only Schedule access and retry remain available without falsely asserting voice readiness. No changes to native schedule, auth, or Core.

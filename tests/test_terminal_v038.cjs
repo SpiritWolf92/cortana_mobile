@@ -1,48 +1,27 @@
-const assert=require("node:assert/strict");
-const fs=require("node:fs");
-const vm=require("node:vm");
-const path=require("node:path");
-const source=fs.readFileSync(path.join(__dirname,"../www/js/terminal.js"),"utf8");
+const assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path");
+const {JSDOM}=require("jsdom");
+const root=path.join(__dirname,".."), html=fs.readFileSync(path.join(root,"www/index.html"),"utf8"), code=fs.readFileSync(path.join(root,"www/js/terminal.js"),"utf8");
+const wait=()=>new Promise(resolve=>setImmediate(resolve));
 function stub(){
- const nodes=new Map();
- function getElementById(id){
-   if(!nodes.has(id)){const classes=new Set(id==="screen-landing"?["active"]:["hidden"]);const listeners={};
-     nodes.set(id,{textContent:"",value:"",disabled:true,classList:{add:v=>classes.add(v),remove:v=>classes.delete(v),contains:v=>classes.has(v)},addEventListener:(n,fn)=>listeners[n]=fn,fire:n=>listeners[n]?.()});}
-   return nodes.get(id);
- }
- const store=new Map([["cortana_operator_callsign_v1","KENDALL"]]);
- const doc={getElementById}; const w={};vm.runInNewContext(source,{window:w,document:doc,localStorage:store,setTimeout});
- return {terminal:w.CortanaTerminal,doc,store,get:getElementById};
+ const dom=new JSDOM(html,{url:"https://cortana.local",runScripts:"outside-only"});
+ const w=dom.window,$=id=>w.document.getElementById(id);
+ w.localStorage.setItem("cortana_operator_callsign_v1","KENDALL");w.eval(code);
+ return {dom,w,$,terminal:w.CortanaTerminal};
 }
 (async()=>{
- const f=stub(),order=[];let warmReads=0,time=0,resolveLink;
- const link=new Promise(resolve=>resolveLink=resolve);
- const promise=f.terminal.start({doc:f.doc,store:{getItem:k=>f.store.get(k),setItem:(k,v)=>f.store.set(k,v)},hasPairing:true,
-   bridge:{getDeviceStateJson:()=>JSON.stringify({phoneActionsEnabled:true}),warmLocalSpeechAsync:()=>order.push("warm"),getLocalSpeechWarmStatus:()=>++warmReads<2?"warming":"ready"},
-   probeLink:()=>{order.push("link");return link},delay:async ms=>{time+=ms},now:()=>time});
- await new Promise(resolve=>setImmediate(resolve));
- assert.deepEqual(order,["warm","link"]);
- assert.equal(f.get("terminal-local").textContent,"ENABLED");
- assert.equal(f.get("terminal-speech").textContent,"READY");
- assert.equal(f.get("btn-terminal-skip").disabled,false,"Local readiness does not wait for the desktop");
- f.get("btn-terminal-skip").fire("click");assert(f.get("terminal-init").classList.contains("hidden"));
- resolveLink(true);await promise;
- assert.equal(f.get("terminal-link").textContent,"AUTHENTICATED");
- assert.equal(f.get("terminal-command").textContent,"> initialize --operator KENDALL");
- assert.equal(f.get("terminal-password-mask").textContent,"xxxxxxxx");
- f.get("terminal-callsign").value="<script>Blue 1";f.get("terminal-callsign").fire("change");
- assert.equal(f.store.get("cortana_operator_callsign_v1"),"scriptBlue 1");
- const offline=stub();
- await offline.terminal.start({doc:offline.doc,store:{getItem:()=>null},hasPairing:false,bridge:null,probeLink:()=>{throw Error("must not call")},delay:async()=>{}});
- assert.equal(offline.get("terminal-link").textContent,"NOT PAIRED");
- assert.equal(offline.get("terminal-speech").textContent,"UNAVAILABLE");
- assert.equal(offline.get("btn-terminal-skip").disabled,false);
- const fail=stub();
- await fail.terminal.start({doc:fail.doc,store:{getItem:()=>null},hasPairing:true,bridge:{getDeviceStateJson:()=>JSON.stringify({phoneActionsEnabled:false,localFastPathEnabled:false}),warmLocalSpeechAsync:()=>{},getLocalSpeechWarmStatus:()=>"unavailable"},probeLink:()=>Promise.reject(Error("secret-token")),delay:async()=>{}});
- assert.equal(fail.get("terminal-local").textContent,"SERVER FIRST");
- assert.equal(fail.get("terminal-link").textContent,"OFFLINE / UNREACHABLE");
- assert.equal(fail.get("landing-link").textContent,"PC LINK: OFFLINE / UNREACHABLE");
- assert(!fail.get("terminal-link").textContent.includes("secret-token"));
- assert.equal(fail.get("btn-terminal-skip").disabled,false);
- console.log("PASS terminal startup entry point: concurrent warm/link, local readiness, skip, sanitized callsign, unpaired/offline/error states");
-})().catch(e=>{console.error(e);process.exit(1);});
+ const f=stub(),{$,terminal}=f;let status="warming",resolveLink,resolveDelay;
+ const delay=()=>new Promise(r=>{resolveDelay=r});
+ const link=new Promise(r=>resolveLink=r);const order=[];
+ const start=terminal.start({bridge:{getDeviceStateJson:()=>JSON.stringify({localFastPathEnabled:true}),warmLocalSpeechAsync:()=>order.push("warm"),getLocalSpeechWarmStatus:()=>status},probeLink:()=>{order.push("link");return link},hasPairing:true,delay,doc:f.w.document,store:f.w.localStorage});
+ assert.deepEqual(order,["warm","link"]);assert($("btn-initialize-link").disabled);assert($("btn-offline-console").disabled);assert.equal($("landing-core").textContent,"WARMING");
+ status="ready";resolveDelay();await wait();
+ assert($("btn-initialize-link").disabled,"auth check must finish too");assert($("btn-offline-console").disabled);
+ resolveLink(true);await start;assert(!$("btn-initialize-link").disabled);assert(!$("btn-offline-console").disabled);assert(terminal.isSpeechReady());
+ assert.equal($("terminal-boot-state").textContent,"ACCESS GRANTED · LINK READY");assert.equal($("terminal-command").textContent,"> initialize --operator KENDALL");assert.equal($("terminal-password-mask").textContent,"xxxxxxxx");
+ assert.equal($("btn-landing-lists"),null);assert(!$("screen-landing").textContent.includes("decorative only"));assert(!$("screen-landing").textContent.includes("UNSC HUB"));
+ $("terminal-callsign").value="<script>Blue 1";$("terminal-callsign").dispatchEvent(new f.w.Event("change"));assert.equal(f.w.localStorage.getItem("cortana_operator_callsign_v1"),"scriptBlue 1");f.dom.window.close();
+ const offline=stub();await offline.terminal.start({bridge:{getDeviceStateJson:()=>"{}",warmLocalSpeechAsync:()=>{},getLocalSpeechWarmStatus:()=>"ready"},probeLink:()=>{throw Error("must not call")},hasPairing:false,delay:async()=>{},doc:offline.w.document,store:offline.w.localStorage});assert(!offline.$("btn-offline-console").disabled);assert(!offline.$("btn-initialize-link").disabled);assert.equal(offline.$("terminal-link").textContent,"NOT PAIRED");offline.dom.window.close();
+ const failure=stub();let warm="unavailable";const options={bridge:{getDeviceStateJson:()=>"{}",warmLocalSpeechAsync:()=>{},getLocalSpeechWarmStatus:()=>warm},probeLink:()=>Promise.reject(Error("secret-token")),hasPairing:true,delay:async()=>{},doc:failure.w.document,store:failure.w.localStorage};await failure.terminal.start(options);assert(failure.$("btn-initialize-link").disabled);assert(!failure.terminal.isSpeechReady());assert.equal(failure.$("btn-offline-console").textContent,"OFFLINE CONSOLE (TEXT ONLY)");assert.equal(failure.$("terminal-link").textContent,"OFFLINE / UNREACHABLE");assert(!failure.$("screen-landing").textContent.includes("secret-token"));warm="ready";failure.$("btn-terminal-retry").click();await wait();assert(!failure.$("btn-initialize-link").disabled);assert(failure.terminal.isSpeechReady());failure.dom.window.close();
+ const timeout=stub();let t=0;await timeout.terminal.start({bridge:{getDeviceStateJson:()=>"{}",warmLocalSpeechAsync:()=>{},getLocalSpeechWarmStatus:()=>"warming"},probeLink:async()=>true,hasPairing:true,delay:async ms=>{t+=ms},now:()=>t,doc:timeout.w.document,store:timeout.w.localStorage});assert(timeout.$("btn-initialize-link").disabled);assert(timeout.$("btn-offline-console").disabled);assert.equal(timeout.$("terminal-speech").textContent,"STILL WARMING");timeout.dom.window.close();
+ console.log("PASS terminal initialization gating: warm and link pending, authenticated, offline, failed, retry, timeout, callsign and no redundant landing controls");
+})().catch(e=>{console.error(e);process.exit(1)});

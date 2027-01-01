@@ -20,7 +20,7 @@ public class VoiceCheck {
     def test_release_version(self):
         import json
         v=json.loads((ROOT/"package.json").read_text(encoding="utf-8"))["version"]
-        self.assertEqual(v,"0.3.8")
+        self.assertRegex(v,r"^0\.3\.([89]|\d{2,})$")
         self.assertIn('const APP_VERSION = "'+v+'";', (ROOT/"www/js/updater.js").read_text(encoding="utf-8"))
         self.assertIn(">v"+v+"<", (ROOT/"www/index.html").read_text(encoding="utf-8"))
     def test_auth_no_replay_and_consent(self):

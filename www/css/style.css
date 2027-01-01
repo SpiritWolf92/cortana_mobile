@@ -793,3 +793,34 @@ html, body {
 .terminal-diagnostics b { color:#d9f9ff; font-size:11px; text-align:right; }
 .terminal-init button { width:100%; margin-top:5px; }
 .terminal-init button:disabled { opacity:.55; }
+
+/* v0.3.9: landing sections remain in natural document flow at phone and landscape sizes. */
+#screen-landing.terminal-landing { padding:12px; gap:9px; overflow-x:hidden; overflow-y:auto; justify-content:flex-start; align-items:stretch; }
+#screen-landing > .landing-brand, #screen-landing > .terminal-card, #screen-landing > .terminal-actions, #screen-landing > .landing-footer { flex:0 0 auto; min-width:0; }
+#screen-landing .landing-brand { gap:4px; font-size:10px; }
+#screen-landing .landing-brand svg { width:40px; height:46px; flex:none; }
+#screen-landing .landing-brand strong { font-size:17px; }
+#screen-landing .terminal-card { min-height:0; justify-content:flex-start; padding:12px; gap:4px; }
+#screen-landing .terminal-card > * { flex-shrink:0; max-width:100%; }
+#screen-landing .terminal-orb { width:clamp(74px,24vw,116px); margin:2px 0 4px; }
+#screen-landing .terminal-serial { font-size:11px; margin:2px 0 4px; }
+#screen-landing .terminal-rule { margin:3px 0 5px; }
+#screen-landing .terminal-readout { gap:4px 7px; font-size:11px; grid-template-columns:auto minmax(0,1fr); }
+#screen-landing .terminal-readout b { overflow-wrap:anywhere; }
+#screen-landing .terminal-card small { margin-top:3px; }
+#screen-landing .terminal-init { margin:6px auto 0; padding:10px; min-width:0; font-size:11px; line-height:1.4; overflow-wrap:anywhere; }
+#screen-landing .terminal-init-title { font-size:11px; }
+#screen-landing .terminal-diagnostics { grid-template-columns:minmax(0,1fr) minmax(0,1fr); margin:7px 0 3px; }
+#screen-landing .terminal-diagnostics b { overflow-wrap:anywhere; }
+.terminal-boot-state { color:#7de7ff; font-size:10px; border-top:1px solid #2c6d80; padding-top:7px; margin-top:5px; }
+.terminal-boot-state.ready { color:#8cefc3; }
+#screen-landing .terminal-actions { padding:10px; gap:7px; }
+#screen-landing .terminal-actions button { min-height:42px; }
+#screen-landing .terminal-actions button:disabled { opacity:.42; cursor:not-allowed; box-shadow:none; }
+@media(max-height:610px) { #screen-landing .terminal-orb { width:74px; } #screen-landing .landing-brand svg { width:34px;height:38px; } }
+
+/* Keep the landing controls compact; narrow or landscape screens can safely scroll. */
+#screen-landing .terminal-card { gap:3px; }
+#screen-landing .terminal-orb { width:clamp(64px,21vw,100px); }
+#screen-landing .terminal-command { margin-top:4px; }
+#screen-landing .terminal-actions { padding:8px; }

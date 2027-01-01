@@ -6,6 +6,7 @@ const {JSDOM}=require("jsdom");
 const root=path.join(__dirname,"..");
 const html=fs.readFileSync(path.join(root,"www/index.html"),"utf8");
 const code=fs.readFileSync(path.join(root,"www/js/app.js"),"utf8");
+const terminal=fs.readFileSync(path.join(root,"www/js/terminal.js"),"utf8");
 const wait=()=>new Promise(r=>setTimeout(r,10));
 (async()=>{
  const dom=new JSDOM(html,{url:"https://cortana.local",runScripts:"outside-only",pretendToBeVisual:true});
@@ -16,7 +17,7 @@ const wait=()=>new Promise(r=>setTimeout(r,10));
  w.CORTANA_API={normalizeUrl:s=>s,fetchStatus:async()=>{server++;return {version:"0.8.73"};},sendChat:async()=>{server++;return {reply:"Server reply"};},sendVoiceWav:async()=>{server++;return {reply:"Voice reply"};},fetchHistory:async()=>[],wsUrl:()=> "wss://cortana.local/ws"};
  w.CortanaUpdater={checkForUpdates:async()=>{}};
  w.CortanaWidget={
-   saveConfig:()=>{}, getDeviceStateJson:()=>JSON.stringify({phoneActionsEnabled:false,localFastPathEnabled:true,exactAlarmAllowed:true,dndAllowed:true}),
+   saveConfig:()=>{}, warmLocalSpeechAsync:()=>{}, getLocalSpeechWarmStatus:()=>"ready", getDeviceStateJson:()=>JSON.stringify({phoneActionsEnabled:false,localFastPathEnabled:true,exactAlarmAllowed:true,dndAllowed:true}),
    listAlarmsJson:()=>JSON.stringify({alarms,exactAllowed:true,ringingId:""}),
    tryLocalCommand:()=>{cmds++;return JSON.stringify({matched:localMatch,status:localStatus,reply:"Local "+localStatus,latencyMs:12});},
    tryLocalVoiceWav:()=>JSON.stringify({matched:true,status:"denied",reply:"Local voice denied",transcript:"Turn on DND"}),
@@ -28,9 +29,10 @@ const wait=()=>new Promise(r=>setTimeout(r,10));
    cancelAlarm:()=>{}
  };
  w.CortanaWav={startRecording:async()=>({stop:async()=>new w.Blob(["wav"],{type:"audio/wav"})})};
- w.eval(code);
+ w.eval(terminal);w.eval(code);await wait();
  assert($("screen-landing").classList.contains("active"));
- assert.equal($("landing-core").textContent,"ONLINE");
+ assert.equal($("landing-core").textContent,"READY");
+ assert(!$("btn-offline-console").disabled);
  $("btn-offline-console").click();
  assert($("screen-chat").classList.contains("active"));
  assert.equal($("status-text").textContent,"OFFLINE");
