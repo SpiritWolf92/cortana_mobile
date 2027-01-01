@@ -16,21 +16,28 @@
     panel.classList.remove("hidden");
     let finished=false;
     const command=()=>"> initialize --operator "+operator;
+    const masked = $("terminal-password-mask");
+    const maskText = "xxxxxxxx"; // Fixed decorative characters; never generated from a credential.
     let cursor=0;
     const type=async()=>{
       while(!finished&&cursor<command().length){
         prompt.textContent=command().slice(0,++cursor);
         await delay(25);
       }
+      for(let i=1;masked&&!finished&&i<=maskText.length;i++){
+        masked.textContent=maskText.slice(0,i);
+        await delay(35);
+      }
     };
     void type();
+    const finishAnimation=()=>{finished=true;prompt.textContent=command();if(masked)masked.textContent=maskText;};
     const set=(id,value)=>{$(id).textContent=value;};
     // No raw token, URL, error strings or credentials enter the diagnostic surface.
     let local="UNAVAILABLE";
     try{
       if(bridge&&typeof bridge.getDeviceStateJson==="function"){
         const state=JSON.parse(bridge.getDeviceStateJson());
-        local=state.phoneActionsEnabled?"ENABLED":"OPT-IN REQUIRED";
+        local=state.localFastPathEnabled!==false?"ENABLED":"SERVER FIRST";
       }
     }catch(_){}
     set("terminal-local",local);
@@ -53,7 +60,7 @@
       // Local navigation is never blocked by the desktop.
       skip.disabled=false;
     })();
-    skip.addEventListener("click",()=>{if(!skip.disabled){finished=true;prompt.textContent=command();panel.classList.add("hidden");}});
+    skip.addEventListener("click",()=>{if(!skip.disabled){finishAnimation();panel.classList.add("hidden");}});
     const link=(async()=>{
       let result="NOT PAIRED";
       if(hasPairing){
@@ -63,7 +70,7 @@
       set("terminal-link",result);
       if($("screen-landing").classList.contains("active"))set("landing-link","PC LINK: "+result);
     })();
-    return Promise.all([speech,link]).then(()=>{finished=true;prompt.textContent=command();});
+    return Promise.all([speech,link]).then(finishAnimation);
   }
   window.CortanaTerminal={start,normalCallsign};
 })();

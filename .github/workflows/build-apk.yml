@@ -2826,14 +2826,24 @@ jobs:
           set -euo pipefail
           BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
           APK=android/app/build/outputs/apk/debug/Cortana-Mobile.apk
-          CERT=$($BUILD_TOOLS/apksigner verify --print-certs "$APK" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
-          if [[ "$HAS_KEYSTORE" == true ]]; then
-            test "$CERT" = ae5ba4751438c0ea08cde4196b0a79d38a8faf38d64eb055cf178fbfbc2fc3f5
-          fi
+          "$BUILD_TOOLS/apksigner" verify --print-certs "$APK" > /tmp/cortana_signer.txt
+          CERT=$(awk -F ': ' '/^Signer #1 certificate SHA-256 digest:/{print tolower($2)}' /tmp/cortana_signer.txt | tr -d '\r[:space:]')
+          echo "APK signing certificate (SHA-256): $CERT"
           VERSION=$(node -p "require('./package.json').version")
           CODE=$(node -p "let v=require('./package.json').version.split('.').map(Number);v[0]*1000000+v[1]*1000+v[2]")
           "$BUILD_TOOLS/aapt" dump badging "$APK" > /tmp/cortana_apk_badging.txt
-          grep -F "package: name='com.cortana.mobile' versionCode='$CODE' versionName='$VERSION'" /tmp/cortana_apk_badging.txt
+          grep '^package:' /tmp/cortana_apk_badging.txt
+          if [[ "$HAS_KEYSTORE" == true ]]; then
+            if [[ "$CERT" != ae5ba4751438c0ea08cde4196b0a79d38a8faf38d64eb055cf178fbfbc2fc3f5 ]]; then echo 'ERROR: existing update signer does not match' >&2; exit 1; fi
+          fi
+          python3 - "$VERSION" "$CODE" <<'PY'
+          import pathlib,re,sys
+          line=next(x for x in pathlib.Path('/tmp/cortana_apk_badging.txt').read_text().splitlines() if x.startswith('package:'))
+          fields=dict(re.findall(r"(\w+)='([^']*)'",line))
+          assert fields.get('name')=='com.cortana.mobile', 'APK package mismatch'
+          assert fields.get('versionCode')==sys.argv[2], 'APK versionCode mismatch'
+          assert fields.get('versionName')==sys.argv[1], 'APK versionName mismatch'
+          PY
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then test "$GITHUB_REF_NAME" = "v$VERSION"; fi
           sha256sum "$APK"
 
