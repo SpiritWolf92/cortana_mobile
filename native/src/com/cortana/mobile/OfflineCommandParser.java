@@ -87,7 +87,7 @@ public class OfflineCommandParser {
         "^remind\\s+me\\s+(tomorrow|today)(?:\\s+to\\s+(.+))?$"
     );
     private static final Pattern FLASHLIGHT_RE = Pattern.compile(
-        "^(?:turn\\s+(?:the\\s+)?flashlight\\s+(on|off)|turn\\s+(on|off)\\s+(?:the\\s+)?flashlight)$"
+        "^(?:(?:turn|switch)\\s+(?:(?:the|my)\\s+)?flashlight\\s+(on|off)|(?:turn|switch)\\s+(on|off)\\s+(?:(?:the|my)\\s+)?flashlight)$"
     );
     private static final Pattern VOLUME_RE = Pattern.compile(
         "^set\\s+(?:the\\s+)?(?:media\\s+)?volume\\s+(?:to\\s+)?(\\d{1,3})\\s*(?:%|percent)?$"

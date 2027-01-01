@@ -37,6 +37,8 @@ public class DeviceProtocolClient {
     private static final String KEY_DEVICE_ID = "device_id";
     private static final String KEY_DEVICE_KEY = "device_key";
     private static final String KEY_REGISTERED_AT = "registered_at_ms";
+    private static final String KEY_PAIRING = "registration_pairing_hash";
+    private static final Object REGISTRATION_LOCK = new Object();
     private static final String KEY_GRANTED_ACTIONS = "granted_actions";
     private static final String KEY_LOCATION_ALLOWED = "location_allowed";
     private static final String KEY_SEEN_ACTION_IDS = "seen_action_ids";
@@ -88,7 +90,23 @@ public class DeviceProtocolClient {
         String key = getDeviceKey();
         long regAt = prefs.getLong(KEY_REGISTERED_AT, 0L);
         if (id.isEmpty() || key.isEmpty() || regAt <= 0L) return false;
-        return (System.currentTimeMillis() - regAt) < (REGISTRATION_TTL_MS - 60_000L);
+        long age = System.currentTimeMillis() - regAt;
+        return age >= 0L && age < (REGISTRATION_TTL_MS - 60_000L);
+    }
+
+    private static String pairingHash(String base, String token) {
+        try {
+            byte[] bytes = java.security.MessageDigest.getInstance("SHA-256").digest(
+                (normalizeBase(base) + "\n" + (token == null ? "" : token.trim())).getBytes(StandardCharsets.UTF_8));
+            StringBuilder out = new StringBuilder();
+            for (byte b : bytes) out.append(String.format(Locale.US, "%02x", b & 255));
+            return out.toString();
+        } catch (Exception e) { return ""; }
+    }
+
+    public boolean isRegistrationValidFor(String base, String token) {
+        String hash = pairingHash(base, token);
+        return !hash.isEmpty() && isRegistrationValid() && hash.equals(prefs.getString(KEY_PAIRING, ""));
     }
 
     public Set<String> getGrantedActions() {
@@ -109,6 +127,7 @@ public class DeviceProtocolClient {
             .remove(KEY_DEVICE_ID)
             .remove(KEY_DEVICE_KEY)
             .remove(KEY_REGISTERED_AT)
+            .remove(KEY_PAIRING)
             .remove(KEY_GRANTED_ACTIONS)
             .putBoolean(KEY_LOCATION_ALLOWED, false)
             .putString(KEY_LAST_STATUS, "unregistered")
@@ -179,6 +198,10 @@ public class DeviceProtocolClient {
     }
 
     public boolean register(String baseUrl, String bearerToken, List<String> permissions) {
+        synchronized (REGISTRATION_LOCK) { return registerLocked(baseUrl, bearerToken, permissions); }
+    }
+
+    private boolean registerLocked(String baseUrl, String bearerToken, List<String> permissions) {
         String cleanBase = normalizeBase(baseUrl);
         if (cleanBase.isEmpty() || bearerToken == null || bearerToken.trim().isEmpty()) {
             clearRegistration("missing_pairing");
@@ -207,6 +230,7 @@ public class DeviceProtocolClient {
 
             URL url = new URL(cleanBase + "/api/device/register");
             conn = (HttpURLConnection) url.openConnection();
+            conn.setInstanceFollowRedirects(false);
             conn.setRequestMethod("POST");
             conn.setConnectTimeout(8000);
             conn.setReadTimeout(10000);
@@ -242,7 +266,7 @@ public class DeviceProtocolClient {
             if (actions != null) {
                 for (int i = 0; i < actions.length(); i++) {
                     String a = actions.optString(i, "").trim();
-                    if (uniqueCaps.contains(a) && seen.add(a)) {
+                    if (uniqueCaps.contains(a) && uniquePerms.contains(a) && seen.add(a)) {
                         cleanActions.put(a);
                     }
                 }
@@ -252,6 +276,7 @@ public class DeviceProtocolClient {
                 .putString(KEY_DEVICE_ID, deviceId)
                 .putString(KEY_DEVICE_KEY, deviceKey)
                 .putLong(KEY_REGISTERED_AT, System.currentTimeMillis())
+                .putString(KEY_PAIRING, pairingHash(cleanBase, bearerToken))
                 .putString(KEY_GRANTED_ACTIONS, cleanActions.toString())
                 .putBoolean(KEY_LOCATION_ALLOWED, locAllowed)
                 .putString(KEY_LAST_STATUS, "registered")
@@ -270,8 +295,35 @@ public class DeviceProtocolClient {
     }
 
     public boolean ensureRegistered(String baseUrl, String bearerToken, List<String> permissions) {
-        if (isRegistrationValid()) return true;
-        return register(baseUrl, bearerToken, permissions);
+        synchronized (REGISTRATION_LOCK) {
+            if (isRegistrationValidFor(baseUrl, bearerToken)) return true;
+            return registerLocked(baseUrl, bearerToken, permissions);
+        }
+    }
+
+    /** A rejected streaming turn is never replayed. Refresh its credentials for the next turn only. */
+    public boolean refreshAfterUnauthorized(String baseUrl, String bearerToken, String rejectedDeviceId, List<String> permissions) {
+        synchronized (REGISTRATION_LOCK) {
+            if (rejectedDeviceId == null || rejectedDeviceId.isEmpty()) return false;
+            if (isRegistrationValidFor(baseUrl, bearerToken) && !rejectedDeviceId.equals(getDeviceId())) return true;
+            clearRegistration("turn_401");
+            return registerLocked(baseUrl, bearerToken, permissions);
+        }
+    }
+
+    /** Fetch live active conversation rather than trusting a stale UI session id. */
+    public String fetchActiveSession(String baseUrl, String bearerToken) {
+        HttpURLConnection conn = null;
+        try {
+            if (normalizeBase(baseUrl).isEmpty() || bearerToken == null || bearerToken.trim().isEmpty()) return "";
+            conn = (HttpURLConnection) new URL(normalizeBase(baseUrl) + "/api/sessions").openConnection();
+            conn.setInstanceFollowRedirects(false);
+            conn.setConnectTimeout(2500); conn.setReadTimeout(3500);
+            conn.setRequestProperty("Authorization", "Bearer " + bearerToken.trim());
+            if (conn.getResponseCode() != 200) return "";
+            return new JSONObject(readStream(conn.getInputStream())).optString("activeId", "").trim();
+        } catch (Exception e) { return ""; }
+        finally { if (conn != null) conn.disconnect(); }
     }
 
     /**
@@ -285,7 +337,7 @@ public class DeviceProtocolClient {
         String deviceId = getDeviceId();
         String deviceKey = getDeviceKey();
         if (cleanBase.isEmpty() || bearerToken == null || bearerToken.trim().isEmpty()
-                || deviceId.isEmpty() || deviceKey.isEmpty()) {
+                || deviceId.isEmpty() || deviceKey.isEmpty() || !isRegistrationValidFor(baseUrl, bearerToken)) {
             return -1;
         }
         HttpURLConnection conn = null;
@@ -297,6 +349,7 @@ public class DeviceProtocolClient {
 
             URL url = new URL(cleanBase + "/api/device/ack");
             conn = (HttpURLConnection) url.openConnection();
+            conn.setInstanceFollowRedirects(false);
             conn.setRequestMethod("POST");
             conn.setConnectTimeout(6000);
             conn.setReadTimeout(8000);
@@ -337,7 +390,7 @@ public class DeviceProtocolClient {
         String deviceId = getDeviceId();
         String deviceKey = getDeviceKey();
         if (cleanBase.isEmpty() || bearerToken == null || bearerToken.trim().isEmpty()
-                || deviceId.isEmpty() || deviceKey.isEmpty()
+                || deviceId.isEmpty() || deviceKey.isEmpty() || !isRegistrationValidFor(baseUrl, bearerToken)
                 || sessionId == null || sessionId.trim().isEmpty()) {
             return -1;
         }
@@ -369,6 +422,7 @@ public class DeviceProtocolClient {
 
             URL url = new URL(cleanBase + "/api/device/context");
             conn = (HttpURLConnection) url.openConnection();
+            conn.setInstanceFollowRedirects(false);
             conn.setRequestMethod("POST");
             conn.setConnectTimeout(6000);
             conn.setReadTimeout(8000);

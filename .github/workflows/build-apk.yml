@@ -690,6 +690,14 @@ jobs:
                   @JavascriptInterface
                   public void saveConfig(String url, String token, boolean speak, boolean handsFree) {
                       SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                      String nextUrl = url == null ? "" : url.trim();
+                      String nextToken = token == null ? "" : token.trim();
+                      boolean changed = !nextUrl.equals(prefs.getString(KEY_URL, "")) || !nextToken.equals(prefs.getString(KEY_TOKEN, ""));
+                      if (changed) {
+                          new DeviceProtocolClient(context).clearRegistration("pairing_changed");
+                          prefs.edit().remove(KEY_ACTIVE_SESSION).remove("location_published_sessions")
+                              .putBoolean(KEY_LOCATION_OPT_IN, false).putString("location_delivery_status", "Off").apply();
+                      }
                       prefs.edit()
                           .putString(KEY_URL, url == null ? "" : url.trim())
                           .putString(KEY_TOKEN, token == null ? "" : token.trim())
@@ -818,23 +826,26 @@ jobs:
 
                   @JavascriptInterface
                   public void setLocationOptIn(boolean enabled, String sessionId) {
-                      SharedPreferences p = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-                      p.edit().putBoolean(KEY_LOCATION_OPT_IN, enabled).apply();
-                      if (!enabled) {
-                          String url = p.getString(KEY_URL, "");
-                          String token = p.getString(KEY_TOKEN, "");
-                          String sid = (sessionId == null || sessionId.isEmpty()) ? p.getString(KEY_ACTIVE_SESSION, "") : sessionId;
-                          new Thread(() -> new DeviceProtocolClient(context).sendLocationContext(url, token, sid, false, null, null, null), "CortanaLocOptOut").start();
+                      MobileLocationContext.setConsent(context, enabled);
+                      MainActivity a = activity.get();
+                      if (enabled && a != null && !MobileLocationContext.permitted(context)) {
+                          a.runOnUiThread(() -> androidx.core.app.ActivityCompat.requestPermissions(a,
+                              new String[]{android.Manifest.permission.ACCESS_COARSE_LOCATION}, 1004));
                       }
                   }
+
+                  @JavascriptInterface
+                  public void refreshLocationContext(boolean force) { MobileLocationContext.refresh(context, force); }
 
                   @JavascriptInterface
                   public void registerDeviceAsync() {
                       new Thread(() -> {
                           SharedPreferences p = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                          if (!p.getBoolean(KEY_PHONE_ACTIONS, false) && !p.getBoolean(KEY_LOCATION_OPT_IN, false)) return;
                           DeviceProtocolClient proto = new DeviceProtocolClient(context);
                           ActionRouter router = new ActionRouter(context, proto);
-                          proto.register(p.getString(KEY_URL, ""), p.getString(KEY_TOKEN, ""), router.getCurrentlyPermittedCapabilities());
+                          proto.register(p.getString(KEY_URL, ""), p.getString(KEY_TOKEN, ""), p.getBoolean(KEY_PHONE_ACTIONS, false)
+                              ? router.getCurrentlyPermittedCapabilities() : new java.util.ArrayList<String>());
                       }, "CortanaDeviceReg").start();
                   }
 
@@ -845,8 +856,10 @@ jobs:
                           DeviceProtocolClient proto = new DeviceProtocolClient(context);
                           ActionRouter router = new ActionRouter(context, proto);
                           org.json.JSONObject out = proto.getSafeStatusJson();
+                          out.put("registered", proto.isRegistrationValidFor(p.getString(KEY_URL,""), p.getString(KEY_TOKEN,"")));
                           out.put("phoneActionsEnabled", p.getBoolean(KEY_PHONE_ACTIONS, false));
                           out.put("locationOptIn", p.getBoolean(KEY_LOCATION_OPT_IN, false));
+                          out.put("locationStatus", MobileLocationContext.getStatus(context));
                           out.put("wakeWordEnabled", p.getBoolean(KEY_WAKE_WORD, false));
                           out.put("muted", p.getBoolean(KEY_MUTED, false));
                           out.put("localFastPathEnabled", p.getBoolean(KEY_LOCAL_FAST_PATH, true));
@@ -868,6 +881,8 @@ jobs:
                               batteryExempt = pm != null && pm.isIgnoringBatteryOptimizations(context.getPackageName());
                           }
                           out.put("batteryOptimizationIgnored", batteryExempt);
+                          android.app.ActivityManager am = (android.app.ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
+                          out.put("backgroundRestricted", android.os.Build.VERSION.SDK_INT >= 28 && am != null && am.isBackgroundRestricted());
                           long age=android.os.SystemClock.elapsedRealtime()-p.getLong("wake_input_time",-100000L);
                           out.put("spotifyAuthorized",p.getBoolean("spotify_authorized",false));
                           out.put("wakeInput",p.getBoolean(KEY_WAKE_WORD,false)?(age>=0&&age<5000?p.getString("wake_input","Waiting for samples"):"No recent microphone samples"+(p.getLong("wake_last_hit",0)>0?" · previous trigger recorded":"")):"Off");
@@ -1055,6 +1070,10 @@ jobs:
                           byte[] wav = android.util.Base64.decode(base64Wav, android.util.Base64.DEFAULT);
                           String transcript = getOfflineStt().transcribeWav(wav);
                           if (transcript == null) transcript = "";
+                          if (VoiceTranscript.isNoiseOnly(transcript)) {
+                              out.put("matched", false); out.put("suppressed", true); out.put("transcript", "");
+                              return out.toString();
+                          }
                           SharedPreferences p = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
                           if (!p.getBoolean(KEY_LOCAL_FAST_PATH, true)) {
                               out.put("matched", false);
@@ -1906,6 +1925,7 @@ jobs:
                       CortanaVoiceWidget.updateAll(this, "Offline (local)", "MIC");
                       String transcript = offlineStt != null ? offlineStt.transcribeWav(wav) : "";
                       if (isCancelled(myTurn)) return null;
+                      if (VoiceTranscript.isNoiseOnly(transcript)) { dismissedThisTurn = true; return null; }
                       if (transcript == null || transcript.trim().isEmpty()) {
                           confirmLocal("I didn't catch that offline.", false);
                           return "Offline: no speech";
@@ -1995,7 +2015,7 @@ jobs:
                       {
                           long localStartMs = android.os.SystemClock.elapsedRealtime();
                           fastTranscript = offlineStt != null ? offlineStt.transcribeWav(wav) : "";
-                          if (isDismissPhrase(fastTranscript) || looksLikeSelfEcho(fastTranscript, lastAssistantReply)) { dismissedThisTurn = true; return null; }
+                          if (VoiceTranscript.isNoiseOnly(fastTranscript) || isDismissPhrase(fastTranscript) || looksLikeSelfEcho(fastTranscript, lastAssistantReply)) { dismissedThisTurn = true; return null; }
                           if (isCancelled(myTurn)) return null;
                           if(!localFastPath){serverReachable=isServerReachableBeforeSend(baseUrl);reachabilityChecked=true;}
                           OfflineCommandParser.ParsedCommand fastCmd = (localFastPath || !serverReachable) ? OfflineCommandParser.parse(fastTranscript, CortanaAlarmStore.is24HourDisplay(this)) : null;
@@ -2061,6 +2081,7 @@ jobs:
                       URL url = new URL(cleanBase + (useTranscript ? "/api/chat" : "/api/voice/in?speak=" + (speak ? "true" : "false")));
                       HttpURLConnection conn = (HttpURLConnection) url.openConnection();
                       activeConn = conn;
+                      conn.setInstanceFollowRedirects(false);
                       conn.setRequestMethod("POST");
                       conn.setConnectTimeout(10000);
                       conn.setReadTimeout(90000);
@@ -2070,10 +2091,14 @@ jobs:
                       conn.setRequestProperty("Content-Type", useTranscript ? "application/json" : "audio/wav");
                       conn.setRequestProperty("X-Cortana-Request-Id", DeviceProtocolClient.newRequestId());
                       SharedPreferences dp = getSharedPreferences(WidgetBridge.PREFS_NAME, MODE_PRIVATE);
+                      String turnDeviceId = "";
+                      String turnSessionId = "";
                       if (dp.getBoolean(WidgetBridge.KEY_PHONE_ACTIONS, false) && protocolClient != null) {
                           protocolClient.ensureRegistered(baseUrl, token, actionRouter.getCurrentlyPermittedCapabilities());
-                          if (protocolClient.isRegistrationValid()) {
-                              conn.setRequestProperty("X-Cortana-Device", protocolClient.getDeviceId());
+                          if (protocolClient.isRegistrationValidFor(baseUrl, token)) {
+                              turnDeviceId = protocolClient.getDeviceId();
+                              turnSessionId = protocolClient.fetchActiveSession(baseUrl, token);
+                              conn.setRequestProperty("X-Cortana-Device", turnDeviceId);
                               conn.setRequestProperty("X-Cortana-Device-Key", protocolClient.getDeviceKey());
                           }
                       }
@@ -2090,6 +2115,13 @@ jobs:
                           recordVoiceDiag(st, code, "HTTP " + code);
                           if (activeConn == conn) activeConn = null;
                           conn.disconnect();
+                          if (code == 401 && !turnDeviceId.isEmpty() && protocolClient != null
+                                  && dp.getBoolean(WidgetBridge.KEY_PHONE_ACTIONS, false)
+                                  && baseUrl.equals(dp.getString(WidgetBridge.KEY_URL, ""))
+                                  && token.equals(dp.getString(WidgetBridge.KEY_TOKEN, ""))) {
+                              boolean refreshed = protocolClient.refreshAfterUnauthorized(baseUrl, token, turnDeviceId, actionRouter.getCurrentlyPermittedCapabilities());
+                              return refreshed ? "Device link refreshed; tap to retry" : "Auth HTTP 401; re-register device";
+                          }
                           return (code == 401 || code == 403) ? "Auth HTTP " + code : "HTTP " + code;
                       }
 
@@ -2132,9 +2164,10 @@ jobs:
                                   JSONObject data = obj.optJSONObject("data");
                                   if (data != null && protocolClient != null && actionRouter != null) {
                                       String actionId = data.optString("id", "").trim();
-                                      String activeSid = getSharedPreferences(WidgetBridge.PREFS_NAME, MODE_PRIVATE)
-                                          .getString(WidgetBridge.KEY_ACTIVE_SESSION, "");
-                                      String ackStatus = actionRouter.handleActionEnvelope(data, activeSid);
+                                      String liveSid = protocolClient.fetchActiveSession(cleanBase, token);
+                                      String ackStatus = turnDeviceId.isEmpty() || turnSessionId.isEmpty() || !turnSessionId.equals(liveSid)
+                                          || !turnDeviceId.equals(protocolClient.getDeviceId()) || !dp.getBoolean(WidgetBridge.KEY_PHONE_ACTIONS, false)
+                                          ? "denied" : actionRouter.handleActionEnvelope(data, turnSessionId);
                                       new Thread(() -> protocolClient.sendAck(cleanBase, token, actionId, ackStatus), "CortanaDeviceAck").start();
                                   }
                               } else if ("assistant.complete".equals(type)) {
@@ -2607,6 +2640,12 @@ jobs:
                           startActivity(intent);
                       } catch (Exception ignored) {
                       }
+                  }
+
+                  @Override
+                  public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+                      super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+                      if (requestCode == 1004) MobileLocationContext.refresh(this, true);
                   }
 
                   private void requestMissingMediaPermissions() {

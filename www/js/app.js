@@ -346,6 +346,7 @@
       const status = await api.fetchStatus(pairing.url, pairing.token);
       if (offlineMode || !pairing) return false;
       httpReachable = true;
+      if (document.visibilityState !== "hidden") window.CortanaWidget?.refreshLocationContext?.(false);
       applyStatusTelemetry(status);
       if (!ws || ws.readyState !== WebSocket.OPEN) {
         setConn("http", "Connected · HTTP");
@@ -696,6 +697,9 @@
             const wavB64 = await blobToBase64(wav);
             const localRes = JSON.parse(wb.tryLocalVoiceWav(wavB64) || "{}");
             offlineTranscript = (localRes && localRes.transcript) ? String(localRes.transcript).trim() : "";
+            if (localRes && localRes.suppressed) {
+              el.voiceState.textContent = "Voice · no speech detected"; return;
+            }
             if (localRes && localRes.matched) {
               if (offlineTranscript) appendMessage("user", offlineTranscript);
               const replyText = localRes.reply || (localRes.status === "succeeded" ? "Done." : `Local action ${localRes.status || "failed"}.`);
@@ -1004,6 +1008,8 @@
         const st = JSON.parse(wb.getDeviceStateJson() || "{}");
         if (tActions) tActions.checked = !!st.phoneActionsEnabled;
         if (tLoc) tLoc.checked = !!st.locationOptIn;
+        const locStatus = $("meta-location-status");
+        if (locStatus) locStatus.textContent = st.locationStatus || "Off";
         if (tFastPath) tFastPath.checked = st.localFastPathEnabled !== false;
         if (tLocalChime) tLocalChime.checked = st.localConfirmChimeEnabled !== false;
         if (tLocalSpeech) tLocalSpeech.checked = st.localConfirmSpeechEnabled !== false;
@@ -1017,9 +1023,9 @@
         setBadge($("badge-perm-fullscreen"), !!st.fullScreenAlarmAllowed);
         const bBatt = $("badge-perm-battery");
         if (bBatt) {
-          bBatt.textContent = st.batteryOptimizationIgnored ? "Unrestricted" : "Restricted";
-          bBatt.classList.toggle("allowed", !!st.batteryOptimizationIgnored);
-          bBatt.classList.toggle("denied", !st.batteryOptimizationIgnored);
+          bBatt.textContent = st.batteryOptimizationIgnored ? "Unrestricted" : st.backgroundRestricted ? "Restricted" : "Optimized";
+          bBatt.classList.toggle("allowed", !!st.batteryOptimizationIgnored || !st.backgroundRestricted);
+          bBatt.classList.toggle("denied", !st.batteryOptimizationIgnored && !!st.backgroundRestricted);
         }
         const exitEl = $("meta-exit-reason");
         if (exitEl) exitEl.textContent = st.lastExitReason || "None recorded";
