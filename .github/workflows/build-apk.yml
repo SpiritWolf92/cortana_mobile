@@ -658,9 +658,20 @@ jobs:
 
                   private synchronized OfflineSttEngine getOfflineStt() {
                       if (offlineStt == null) {
-                          offlineStt = new OfflineSttEngine(context);
+                          offlineStt = OfflineSttEngine.shared(context);
                       }
                       return offlineStt;
+                  }
+
+                  @JavascriptInterface
+                  public void warmLocalSpeechAsync() {
+                      try { getOfflineStt().warmAsync(); } catch (Throwable ignored) {}
+                  }
+
+                  @JavascriptInterface
+                  public String getLocalSpeechWarmStatus() {
+                      try { return getOfflineStt().getWarmStatus(); }
+                      catch (Throwable ignored) { return "unavailable"; }
                   }
 
                   private synchronized OfflineFeedback getOfflineFeedback() {
@@ -1482,7 +1493,7 @@ jobs:
                       recordLastProcessExitReason();
                       protocolClient = new DeviceProtocolClient(this);
                       actionRouter = new ActionRouter(this, protocolClient);
-                      offlineStt = new OfflineSttEngine(this);
+                      offlineStt = OfflineSttEngine.shared(this);
                       offlineFeedback = new OfflineFeedback(this);
                   }
 
@@ -1493,7 +1504,7 @@ jobs:
                           wakeWord = null;
                       }
                       if (offlineStt != null) {
-                          offlineStt.release();
+                          // The shared app-process recognizer also serves the WebView; do not release it from service teardown.
                           offlineStt = null;
                       }
                       if (offlineFeedback != null) {

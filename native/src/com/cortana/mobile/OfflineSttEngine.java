@@ -19,13 +19,37 @@ public class OfflineSttEngine {
     private static final String MODEL_DIR = "asr";
     private final Context context;
     private OfflineRecognizer recognizer;
+    private static OfflineSttEngine shared;
+    private volatile String warmStatus = "idle";
+    private final Object warmLock = new Object();
+
+    // Application-process ownership: one recognizer serializes widget and in-app
+    // decoding. Warmup only initializes existing model assets, never opens a mic.
+    public static synchronized OfflineSttEngine shared(Context context) {
+        if (shared == null) shared = new OfflineSttEngine(context);
+        return shared;
+    }
+
+    public void warmAsync() {
+        synchronized (this.warmLock) {
+        if ("ready".equals(warmStatus) || "warming".equals(warmStatus)) return;
+        warmStatus = "warming";
+        try {
+            new Thread(() -> {
+                warmStatus = ensureInitialized() ? "ready" : "unavailable";
+            }, "CortanaTerminalWarm").start();
+        } catch (Throwable ignored) { warmStatus = "unavailable"; }
+        }
+    }
+
+    public String getWarmStatus() { return warmStatus; }
 
     public OfflineSttEngine(Context context) {
         this.context = context.getApplicationContext();
     }
 
     private synchronized boolean ensureInitialized() {
-        if (recognizer != null) return true;
+        if (recognizer != null) { warmStatus = "ready"; return true; }
         try {
             OfflineWhisperModelConfig whisper = new OfflineWhisperModelConfig();
             whisper.setEncoder(MODEL_DIR + "/encoder.int8.onnx");
@@ -45,9 +69,11 @@ public class OfflineSttEngine {
             config.setModelConfig(modelConfig);
 
             recognizer = new OfflineRecognizer(context.getAssets(), config);
+            warmStatus = "ready";
             return true;
         } catch (Throwable t) {
             recognizer = null;
+            warmStatus = "unavailable";
             return false;
         }
     }
@@ -97,6 +123,7 @@ public class OfflineSttEngine {
     }
 
     public synchronized void release() {
+        warmStatus = "idle";
         if (recognizer != null) {
             try { recognizer.release(); } catch (Exception ignored) {}
             recognizer = null;

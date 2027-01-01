@@ -41,6 +41,17 @@
       <div class="terminal-rule"></div>
       <div class="terminal-readout"><span>NODE:</span><b id="landing-node">ANDROID LINK</b><span>PROTOCOL:</span><b id="landing-protocol">v1</b><span>LOCAL CORE:</span><b id="landing-core">CHECKING</b></div>
       <small id="landing-link">PC LINK: NOT INITIALIZED</small>
+      <div class="terminal-init hidden" id="terminal-init" aria-label="Startup diagnostics">
+        <div class="terminal-init-title">[ ONI // SESSION INITIALIZATION ]</div>
+        <div class="terminal-command" id="terminal-command"></div>
+        <div class="terminal-password">MASKED DISPLAY: <span aria-hidden="true">••••••••</span> <small>decorative only</small></div>
+        <div class="terminal-diagnostics" role="status" aria-live="polite">
+          <span>LOCAL ACTIONS</span><b id="terminal-local">CHECKING</b>
+          <span>OFFLINE SPEECH</span><b id="terminal-speech">CHECKING</b>
+          <span>CORE LINK</span><b id="terminal-link">CHECKING</b>
+        </div>
+        <button id="btn-terminal-skip" class="unsc-btn unsc-btn-sm" type="button" disabled>DISMISS DIAGNOSTICS</button>
+      </div>
     </div>
     <div class="terminal-actions"><button class="unsc-btn unsc-btn-primary btn-block" id="btn-initialize-link" type="button">INITIALIZE LINK <span>›</span></button><button class="unsc-btn btn-block" id="btn-offline-console" type="button">OFFLINE CONSOLE</button></div>
     <footer class="landing-footer">UNSC // MOBILE TERMINAL</footer>
@@ -210,6 +221,8 @@
         <span class="section-tag">SETTINGS // DEVICE</span>
         <button id="btn-close-prefs" class="unsc-btn unsc-btn-sm" type="button" aria-label="Close">Close</button>
       </div>
+      <label class="field-label" for="terminal-callsign">OPERATOR CALLSIGN (DISPLAY ONLY)</label>
+      <input id="terminal-callsign" class="unsc-input" type="text" maxlength="32" autocomplete="off" placeholder="OPERATOR" />
       <label class="toggle-row">
         <span>Phone actions (opt-in)</span>
         <input id="toggle-phone-actions" type="checkbox" />
@@ -348,6 +361,7 @@
   <script src="js/api.js"></script>
   <script src="js/wav.js"></script>
   <script src="js/updater.js"></script>
+  <script src="js/terminal.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

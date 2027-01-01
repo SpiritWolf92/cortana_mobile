@@ -777,3 +777,19 @@ html, body {
 .schedule-swipe-wrap.open > .alarm-card {
   transform: translateX(-88px);
 }
+
+/* Startup terminal: actual local and authenticated link diagnostics, never a second login. */
+.terminal-init {
+  width:100%; max-width:390px; text-align:left; margin:12px auto 0; padding:12px;
+  border:1px solid #53d9ff77; border-radius:10px; background:rgba(4,20,31,.78);
+  box-shadow:inset 0 0 20px #19cfff18,0 0 13px #19cfff22;
+  font:12px/1.55 monospace; color:#c5f4ff;
+}
+.terminal-init-title { color:#80e6ff; letter-spacing:.08em; font-weight:700; }
+.terminal-command { min-height:1.55em; margin-top:8px; color:#58e0ff; overflow-wrap:anywhere; }
+.terminal-password { color:#90b7c7; font-size:10px; }
+.terminal-password small { font-size:9px; opacity:.75; }
+.terminal-diagnostics { display:grid; grid-template-columns:1fr 1fr; gap:3px 8px; margin:9px 0; }
+.terminal-diagnostics b { color:#d9f9ff; font-size:11px; text-align:right; }
+.terminal-init button { width:100%; margin-top:5px; }
+.terminal-init button:disabled { opacity:.55; }

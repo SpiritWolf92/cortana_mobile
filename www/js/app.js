@@ -938,6 +938,7 @@
   switchScreen("landing");
   $("landing-core").textContent = window.CortanaWidget ? "ONLINE" : "UNAVAILABLE";
   renderUnifiedStatus();
+  window.CortanaTerminal?.start({bridge:window.CortanaWidget,hasPairing:Boolean(pairing),probeLink:async()=>{const saved=pairing;if(!saved)return false;try{await api.fetchStatus(saved.url,saved.token);return pairing===saved;}catch(_){return false;}}});
   $("btn-initialize-link").addEventListener("click", () => { offlineMode=false; enterChat(); });
   $("btn-offline-console").addEventListener("click", () => {
     offlineMode=true; disconnectWs(); httpReachable=false; setConn("offline","Offline");
