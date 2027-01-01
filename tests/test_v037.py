@@ -15,8 +15,9 @@ UPDATER_JS = (ROOT / "www/js/updater.js").read_text(encoding="utf-8")
 
 class TestMobileV037(unittest.TestCase):
     def test_version_bump_037(self):
-        self.assertIn('const APP_VERSION = "0.3.7";', UPDATER_JS)
-        self.assertIn(">v0.3.7<", INDEX_HTML)
+        version = re.search(r'const APP_VERSION = "(0\.3\.\d+)";', UPDATER_JS).group(1)
+        self.assertGreaterEqual(int(version.rsplit(".",1)[1]),7)
+        self.assertIn(">v" + version + "<", INDEX_HTML)
 
     def test_pinned_whisper_model_preserved(self):
         self.assertIn("475bc7052ce299c007f6d5d5407ba8601f819a2867f6eecee510ed17df581542", WORKFLOW)

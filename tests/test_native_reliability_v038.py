@@ -17,6 +17,12 @@ public class VoiceCheck {
 }""",encoding="utf-8")
             subprocess.run(["javac","-d",d,str(JAVA/"VoiceTranscript.java"),str(src)],check=True)
             subprocess.run(["java","-cp",d,"VoiceCheck"],check=True)
+    def test_release_version(self):
+        import json
+        v=json.loads((ROOT/"package.json").read_text(encoding="utf-8"))["version"]
+        self.assertEqual(v,"0.3.8")
+        self.assertIn('const APP_VERSION = "'+v+'";', (ROOT/"www/js/updater.js").read_text(encoding="utf-8"))
+        self.assertIn(">v"+v+"<", (ROOT/"www/index.html").read_text(encoding="utf-8"))
     def test_auth_no_replay_and_consent(self):
         wf=(ROOT/".github/workflows/build-apk.yml").read_text(encoding="utf-8")
         proto=(JAVA/"DeviceProtocolClient.java").read_text(encoding="utf-8")

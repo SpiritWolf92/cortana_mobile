@@ -266,6 +266,7 @@ window.CORTANA_API = {
     const res = await fetch(`${this.normalizeUrl(baseUrl)}${this.endpoints.chat}`, {
       method: "POST",
       headers: this.authHeaders(token, extra),
+      redirect: "error",
       body: JSON.stringify({ text, source: "mobile", speak })
     });
     if (!res.ok) throw new Error(`Chat failed: HTTP ${res.status}`);
@@ -285,6 +286,7 @@ window.CORTANA_API = {
     const res = await fetch(url, {
       method: "POST",
       headers: this.authHeaders(token, extra),
+      redirect: "error",
       body: wavBlob
     });
     if (!res.ok) throw new Error(`Voice failed: HTTP ${res.status}`);

@@ -3,6 +3,7 @@ name: Build Cortana Mobile APK
 on:
   push:
     tags: [ "v*" ]
+    branches: [ "mobile-v0.3.8-candidate" ]
   workflow_dispatch:
 
 permissions:
@@ -42,6 +43,9 @@ jobs:
           python3 tests/test_v036.py
           python3 tests/test_v037.py
           python3 tests/test_schedule_v038.py
+          python3 tests/test_native_reliability_v038.py
+          node tests/test_terminal_v038.cjs
+          node tests/test_lists_v038.cjs
           npm run test:ui
           node tests/test_api_v034.cjs
           for f in www/js/*.js; do node --check "$f"; done
@@ -52,6 +56,19 @@ jobs:
             npx cap add android
           fi
           npx cap sync android
+          python3 - <<'PY'
+          import json, pathlib, re
+          v=json.loads(pathlib.Path('package.json').read_text())['version']
+          major, minor, patch=map(int,v.split('.'))
+          code=major*1000000+minor*1000+patch
+          gradle=pathlib.Path('android/app/build.gradle')
+          s=gradle.read_text()
+          s,n=re.subn(r'(versionCode\s+)\d+',lambda m:m.group(1)+str(code),s,count=1)
+          assert n==1
+          s,n=re.subn(r'(versionName\s+)[\"\'][^\"\']+[\"\']',lambda m:m.group(1)+'"'+v+'"',s,count=1)
+          assert n==1
+          gradle.write_text(s)
+          PY
 
       - name: Bundle Sherpa-ONNX Android AAR and English KWS model ("Hey Cortana")
         run: |
@@ -2797,9 +2814,28 @@ jobs:
               --key-pass "env:KEY_PASSWORD" \
               --out app/build/outputs/apk/debug/Cortana-Mobile.apk \
               app/build/outputs/apk/debug/app-debug.apk
+          elif [[ "$GITHUB_REF" == refs/tags/* || "$GITHUB_REF" == refs/heads/mobile-v0.3.8-candidate ]]; then
+            echo "Persistent signing key required for update-compatible APK" >&2
+            exit 1
           else
             cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/Cortana-Mobile.apk
           fi
+
+      - name: Verify update identity and signing certificate
+        run: |
+          set -euo pipefail
+          BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          APK=android/app/build/outputs/apk/debug/Cortana-Mobile.apk
+          CERT=$($BUILD_TOOLS/apksigner verify --print-certs "$APK" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+          if [[ "$HAS_KEYSTORE" == true ]]; then
+            test "$CERT" = ae5ba4751438c0ea08cde4196b0a79d38a8faf38d64eb055cf178fbfbc2fc3f5
+          fi
+          VERSION=$(node -p "require('./package.json').version")
+          CODE=$(node -p "let v=require('./package.json').version.split('.').map(Number);v[0]*1000000+v[1]*1000+v[2]")
+          "$BUILD_TOOLS/aapt" dump badging "$APK" > /tmp/cortana_apk_badging.txt
+          grep -F "package: name='com.cortana.mobile' versionCode='$CODE' versionName='$VERSION'" /tmp/cortana_apk_badging.txt
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then test "$GITHUB_REF_NAME" = "v$VERSION"; fi
+          sha256sum "$APK"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4

@@ -67,3 +67,11 @@ Run regression checks: `python tests/test_v033.py`, existing protocol/offline/v0
 - Regression gate `python tests/test_v034.py` tests the actual Java command parser and URL validator with a minimal JSONObject stub; previous tests preserved. Full Gradle build and signed artifact still require Actions; real Android lock-screen, KWS, Spotify, and online/offline acceptance remain separate.
 
 - Conversation drawer/status/history reads now have a 10-second deadline; timed-out mutations are not replayed. Failed chat list requests expose Retry, and stale history responses cannot overwrite a newly selected session.
+
+## v0.3.8 — UNSC startup and Schedule reliability
+
+- Terminal diagnostics with configurable operator callsign and decorative masked password; actual Core auth and process-shared local speech initialization.
+- Native exact countdown timers with alarm-ring service, stop action, offline ringing and notification/permission feedback. Long-press duplicates an alarm disabled by default; local skip-next voice targets one repeating alarm.
+- Persistent offline checklists, local MP3 alarm tones, validated YouTube opens by explicit tap, and Spotify playback verification with system tone fallback. Online media playback depends on the installed app/account/network; no remote audio extraction or guaranteed autoplay.
+- Scoped device registration, 401 re-registration without replay, originating HTTP-stream actions, safe noise-only filtering, natural flashlight aliases, city/state-only context after explicit consent, and accurate battery optimization badge.
+- Device acceptance is still required after CI: actual ringing, reboot, permissions, wake, media playback and location permission/freshness/opt-out.
