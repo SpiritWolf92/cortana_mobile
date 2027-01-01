@@ -1110,6 +1110,66 @@ jobs:
                       }
                   }
 
+                  private static final class DeviceTurn {
+                      final String base, token, id, session;
+                      DeviceTurn(String b,String t,String d,String s){base=b;token=t;id=d;session=s;}
+                  }
+                  private final java.util.LinkedHashMap<String,DeviceTurn> deviceTurns = new java.util.LinkedHashMap<>();
+
+                  @JavascriptInterface
+                  public synchronized String prepareDeviceTurnJson() {
+                      try {
+                          SharedPreferences p = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                          boolean actions = p.getBoolean(KEY_PHONE_ACTIONS,false);
+                          if (!actions && !p.getBoolean(KEY_LOCATION_OPT_IN,false)) return "{}";
+                          String base = p.getString(KEY_URL,""), token = p.getString(KEY_TOKEN,"");
+                          DeviceProtocolClient proto = new DeviceProtocolClient(context);
+                          ActionRouter router = new ActionRouter(context,proto);
+                          if (!proto.ensureRegistered(base,token,actions?router.getCurrentlyPermittedCapabilities():new java.util.ArrayList<String>())) return "{}";
+                          String sid = proto.fetchActiveSession(base,token);
+                          if (!base.equals(p.getString(KEY_URL,"")) || !token.equals(p.getString(KEY_TOKEN,"")) || !proto.isRegistrationValidFor(base,token)) return "{}";
+                          String req = DeviceProtocolClient.newRequestId();
+                          while(deviceTurns.size()>=4)deviceTurns.remove(deviceTurns.keySet().iterator().next());
+                          deviceTurns.put(req,new DeviceTurn(base,token,proto.getDeviceId(),sid));
+                          return new org.json.JSONObject().put("requestId",req).put("deviceId",proto.getDeviceId()).put("deviceKey",proto.getDeviceKey()).toString();
+                      } catch (Exception e){return "{}";}
+                  }
+
+                  @JavascriptInterface
+                  public void handleTurnAction(String requestId,String envelope) {
+                      final DeviceTurn turn;
+                      synchronized(this){turn=deviceTurns.get(requestId);}
+                      if(turn==null)return;
+                      SharedPreferences p=context.getSharedPreferences(PREFS_NAME,Context.MODE_PRIVATE);
+                      DeviceProtocolClient proto=new DeviceProtocolClient(context);
+                      if(!turn.base.equals(p.getString(KEY_URL,""))||!turn.token.equals(p.getString(KEY_TOKEN,""))||!proto.isRegistrationValidFor(turn.base,turn.token)||!turn.id.equals(proto.getDeviceId()))return;
+                      try{
+                          org.json.JSONObject data=new org.json.JSONObject(envelope);
+                          String id=data.optString("id","").trim();
+                          if(id.isEmpty())return;
+                          String active = proto.fetchActiveSession(turn.base,turn.token);
+                          String result = !p.getBoolean(KEY_PHONE_ACTIONS,false)||turn.session.isEmpty()||!turn.session.equals(active)
+                              ? "denied" : new ActionRouter(context,proto).handleActionEnvelope(data,turn.session);
+                          new Thread(()->{
+                              if(turn.id.equals(proto.getDeviceId())&&proto.isRegistrationValidFor(turn.base,turn.token))proto.sendAck(turn.base,turn.token,id,result);
+                          },"CortanaAppDeviceAck").start();
+                      }catch(Exception ignored){}
+                  }
+                  @JavascriptInterface
+                  public boolean refreshRejectedTurn(String requestId) {
+                      final DeviceTurn turn;
+                      synchronized(this){turn=deviceTurns.get(requestId);}
+                      if(turn==null)return false;
+                      SharedPreferences p=context.getSharedPreferences(PREFS_NAME,Context.MODE_PRIVATE);
+                      if(!turn.base.equals(p.getString(KEY_URL,""))||!turn.token.equals(p.getString(KEY_TOKEN,"")))return false;
+                      boolean actions=p.getBoolean(KEY_PHONE_ACTIONS,false);
+                      if(!actions&&!p.getBoolean(KEY_LOCATION_OPT_IN,false))return false;
+                      DeviceProtocolClient proto=new DeviceProtocolClient(context);
+                      return proto.refreshAfterUnauthorized(turn.base,turn.token,turn.id,actions?new ActionRouter(context,proto).getCurrentlyPermittedCapabilities():new java.util.ArrayList<String>());
+                  }
+                  @JavascriptInterface
+                  public synchronized void finishDeviceTurn(String requestId) { deviceTurns.remove(requestId); }
+
                   @JavascriptInterface
                   public void recordServerLatency(long ms) {
                       context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()

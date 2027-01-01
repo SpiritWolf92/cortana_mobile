@@ -599,6 +599,23 @@
     return !offlineMode && Boolean(httpReachable || (ws && ws.readyState === WebSocket.OPEN));
   }
 
+  // Native private registration is used only for this originating HTTP stream.
+  function beginDeviceTurn(wb) {
+    try {
+      const scope=JSON.parse(wb?.prepareDeviceTurnJson?.() || "{}");
+      if (!scope.requestId || !scope.deviceId || !scope.deviceKey) return {};
+      return {requestId:scope.requestId, deviceId:scope.deviceId, deviceKey:scope.deviceKey,
+        onDeviceAction:obj=>{ if(obj?.data) wb.handleTurnAction?.(scope.requestId,JSON.stringify(obj.data)); }};
+    } catch (_) { return {}; }
+  }
+  function finishDeviceTurn(wb,turn) { if(turn?.requestId)wb?.finishDeviceTurn?.(turn.requestId); }
+  function refreshUnauthorized(wb,turn,err) {
+    if(turn?.requestId && /HTTP 401\b/.test(String(err?.message||""))) {
+      try { if(wb?.refreshRejectedTurn?.(turn.requestId)) return "Device link refreshed. Send again when ready."; } catch (_) {}
+    }
+    return err?.message || "Connection failed";
+  }
+
   async function sendText() {
     const text = el.chatInput.value.trim();
     if (!text || sending) return;
@@ -640,10 +657,12 @@
     setCortanaState("thinking");
     el.telemetry1.textContent = "Thinking · routed through Windows Cortana…";
     const srvStart = Date.now();
+    let deviceTurn = {};
 
     try {
+      deviceTurn = beginDeviceTurn(wb);
       const res = await api.sendChat(pairing.url, pairing.token, text, {
-        speak: speakReplies,
+        ...deviceTurn, speak: speakReplies,
         onDelta: (_chunk, full) => {
           if (streamingNode) streamingNode.body.textContent = full;
           el.chatLog.scrollTop = el.chatLog.scrollHeight;
@@ -668,9 +687,11 @@
       el.telemetry1.textContent = "Ready · live two-way mirror active";
       v03RefreshUi();
     } catch (err) {
-      if (streamingNode) streamingNode.body.textContent = `[Connection error: ${err.message}]`;
-      showToast(err.message);
+      const errorText = refreshUnauthorized(wb,deviceTurn,err);
+      if (streamingNode) streamingNode.body.textContent = `[Connection error: ${errorText}]`;
+      showToast(errorText);
     } finally {
+      finishDeviceTurn(wb,deviceTurn);
       sending = false;
       streamingNode = null;
       if (el.statusOrb.dataset.state === "thinking") setCortanaState("idle");
@@ -684,13 +705,14 @@
       el.btnMic.textContent = "Push to talk";
       el.voiceState.textContent = "Voice · checking offline command…";
       setCortanaState("thinking");
+      let deviceTurn = {};
+      const wb = window.CortanaWidget;
       try {
         const wav = await activeRecorder.stop();
         activeRecorder = null;
 
         // Local-first offline transcription & command routing for in-app PTT.
         // Single execution authority: if matched locally (even if denied/failed), NEVER retry on server.
-        const wb = window.CortanaWidget;
         let offlineTranscript = "";
         if (wb && typeof wb.tryLocalVoiceWav === "function") {
           try {
@@ -730,9 +752,10 @@
 
         el.voiceState.textContent = offlineTranscript ? "Voice · sending transcript…" : "Voice · transcribing on PC…";
         const srvStart = Date.now();
+        deviceTurn = beginDeviceTurn(wb);
         const res = offlineTranscript
-          ? await api.sendChat(pairing.url, pairing.token, offlineTranscript, { speak: speakReplies })
-          : await api.sendVoiceWav(pairing.url, pairing.token, wav, { speak: speakReplies });
+          ? await api.sendChat(pairing.url, pairing.token, offlineTranscript, { ...deviceTurn, speak: speakReplies })
+          : await api.sendVoiceWav(pairing.url, pairing.token, wav, { ...deviceTurn, speak: speakReplies });
         const srvMs = Math.max(0, Date.now() - srvStart);
         if (wb && typeof wb.recordServerLatency === "function") {
           try { wb.recordServerLatency(srvMs); } catch (_) {}
@@ -744,9 +767,10 @@
         el.telemetry1.textContent = "Ready · live two-way mirror active";
         v03RefreshUi();
       } catch (err) {
-        showToast(err.message || "Voice upload failed");
+        showToast(refreshUnauthorized(wb,deviceTurn,err));
         el.voiceState.textContent = "Voice · ready";
       } finally {
+        finishDeviceTurn(wb,deviceTurn);
         if (!currentAudio) pauseWake(false);
         if (el.statusOrb.dataset.state === "thinking") setCortanaState("idle");
       }
