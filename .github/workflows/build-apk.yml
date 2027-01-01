@@ -2826,16 +2826,14 @@ jobs:
           set -euo pipefail
           BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
           APK=android/app/build/outputs/apk/debug/Cortana-Mobile.apk
-          "$BUILD_TOOLS/apksigner" verify --print-certs "$APK" > /tmp/cortana_signer.txt
-          CERT=$(awk -F ': ' '/^Signer #1 certificate SHA-256 digest:/{print tolower($2)}' /tmp/cortana_signer.txt | tr -d '\r[:space:]')
-          echo "APK signing certificate (SHA-256): $CERT"
+          "$BUILD_TOOLS/apksigner" verify "$APK"
+          if [[ "$HAS_KEYSTORE" == true ]]; then
+            java -cp "$BUILD_TOOLS/lib/apksigner.jar" tests/VerifyApkSigner.java "$APK" ae5ba4751438c0ea08cde4196b0a79d38a8faf38d64eb055cf178fbfbc2fc3f5
+          fi
           VERSION=$(node -p "require('./package.json').version")
           CODE=$(node -p "let v=require('./package.json').version.split('.').map(Number);v[0]*1000000+v[1]*1000+v[2]")
           "$BUILD_TOOLS/aapt" dump badging "$APK" > /tmp/cortana_apk_badging.txt
           grep '^package:' /tmp/cortana_apk_badging.txt
-          if [[ "$HAS_KEYSTORE" == true ]]; then
-            if [[ "$CERT" != ae5ba4751438c0ea08cde4196b0a79d38a8faf38d64eb055cf178fbfbc2fc3f5 ]]; then echo 'ERROR: existing update signer does not match' >&2; exit 1; fi
-          fi
           python3 - "$VERSION" "$CODE" <<'PY'
           import pathlib,re,sys
           line=next(x for x in pathlib.Path('/tmp/cortana_apk_badging.txt').read_text().splitlines() if x.startswith('package:'))
