@@ -6,6 +6,7 @@
   <meta name="theme-color" content="#04141d" />
   <title>CORTANA // Mobile Link</title>
   <link rel="stylesheet" href="css/style.css" />
+  <link rel="stylesheet" href="css/lists.css" />
 </head>
 <body>
   <!-- OFFLINE STATUS BANNER -->
@@ -53,7 +54,7 @@
         <button id="btn-terminal-skip" class="unsc-btn unsc-btn-sm" type="button" disabled>DISMISS DIAGNOSTICS</button>
       </div>
     </div>
-    <div class="terminal-actions"><button class="unsc-btn unsc-btn-primary btn-block" id="btn-initialize-link" type="button">INITIALIZE LINK <span>›</span></button><button class="unsc-btn btn-block" id="btn-offline-console" type="button">OFFLINE CONSOLE</button></div>
+    <div class="terminal-actions"><button class="unsc-btn unsc-btn-primary btn-block" id="btn-initialize-link" type="button">INITIALIZE LINK <span>›</span></button><button class="unsc-btn btn-block" id="btn-offline-console" type="button">OFFLINE CONSOLE</button><button class="unsc-btn btn-block" id="btn-landing-lists" type="button">LISTS <span>›</span></button></div>
     <footer class="landing-footer">UNSC // MOBILE TERMINAL</footer>
   </section>
   <!-- PAIRING SCREEN (UNSC HUD Style) -->
@@ -293,6 +294,7 @@
       <div class="sheet-head alarm-title"><button id="btn-close-alarms" class="unsc-btn unsc-btn-sm" type="button" aria-label="Back">‹</button><span class="section-tag">SCHEDULE <small>// UNSC HUB</small></span><span class="alarm-glyph">◷</span></div>
       <div id="alarms-perm-warn" class="error-banner hidden" role="status">Exact alarm permission is denied.<button id="btn-alarms-open-perm" class="unsc-btn unsc-btn-sm" type="button">Allow</button></div>
       <div class="section-tag alarm-subtitle">UPCOMING SCHEDULE <span></span></div>
+      <button id="btn-schedule-lists" class="unsc-btn lists-entry" type="button">Lists &amp; checklists <span>›</span></button>
       <div id="alarms-error" class="chats-empty hidden" role="status"></div>
       <div id="alarms-list" class="alarm-list"></div>
       <div id="schedule-fab-wrap" class="schedule-fab-wrap">
@@ -358,10 +360,34 @@
       </div>
     </div>
   </div>
+  <!-- LOCAL CHECKLISTS: independent from pairing, server, or schedule permissions -->
+  <div id="lists-backdrop" class="sheet-backdrop alarm-screen hidden">
+    <section class="unsc-frame sheet alarm-sheet lists-sheet" role="dialog" aria-modal="true" aria-label="UNSC Lists">
+      <div class="sheet-head alarm-title"><button id="btn-close-lists" class="unsc-btn unsc-btn-sm" type="button" aria-label="Back">&lt;</button><span class="section-tag">LISTS <small>// UNSC HUB</small></span><span class="lists-icon" aria-hidden="true">☑</span></div>
+      <div class="lists-body">
+        <div class="lists-local-label"><span class="lists-local-dot"></span> DEVICE STORAGE // AVAILABLE OFFLINE</div>
+        <div id="lists-error" class="error-banner hidden" role="alert"></div>
+        <div class="lists-controls">
+          <label for="lists-picker" class="section-tag">ACTIVE LIST</label>
+          <div class="lists-picker-row"><select id="lists-picker" class="unsc-input" aria-label="Choose list"></select><button id="btn-new-list" class="unsc-btn unsc-btn-primary" type="button">+ List</button></div>
+          <form id="list-name-form" class="lists-inline-form hidden" autocomplete="off"><label for="list-name-input" id="list-name-label">New list name</label><input id="list-name-input" class="unsc-input" type="text" maxlength="80" required placeholder="Shopping, to-do, packing…" /><div class="lists-actions"><button class="unsc-btn unsc-btn-primary" type="submit">Save</button><button id="btn-cancel-list-name" class="unsc-btn" type="button">Cancel</button></div></form>
+          <div id="list-manage" class="lists-manage"><div id="list-progress" role="status"></div><button id="btn-rename-list" class="unsc-btn unsc-btn-sm" type="button">Rename</button><button id="btn-delete-list" class="unsc-btn unsc-btn-sm" type="button">Delete list</button></div>
+        </div>
+        <div id="lists-confirm" class="lists-confirm hidden" role="group" aria-label="Confirm deletion"><div id="lists-confirm-text"></div><div class="lists-actions"><button id="btn-confirm-lists-delete" class="unsc-btn unsc-btn-danger" type="button">Delete</button><button id="btn-cancel-lists-delete" class="unsc-btn" type="button">Cancel</button></div></div>
+        <div id="list-detail">
+          <form id="list-item-form" class="lists-item-form" autocomplete="off"><label class="section-tag" for="list-item-input">CHECKLIST ITEMS</label><div class="lists-picker-row"><input id="list-item-input" class="unsc-input" type="text" maxlength="200" required placeholder="Add an item…"/><button id="btn-add-list-item" class="unsc-btn unsc-btn-primary" type="submit">Add</button></div></form>
+          <div id="lists-items" class="lists-items"></div>
+        </div>
+        <p id="lists-empty" class="lists-empty hidden">No lists yet. Create a list to get started.</p>
+      </div>
+      <footer class="lists-footer">Stored on this phone. No PC connection required.</footer>
+    </section>
+  </div>
   <script src="js/api.js"></script>
   <script src="js/wav.js"></script>
   <script src="js/updater.js"></script>
   <script src="js/terminal.js"></script>
   <script src="js/app.js"></script>
+  <script src="js/lists.js"></script>
 </body>
 </html>

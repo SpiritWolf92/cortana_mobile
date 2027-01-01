@@ -1,0 +1,32 @@
+/* UNSC local checklist panel; separate from the Schedule and Chat controllers. */
+.lists-entry{display:flex;align-items:center;justify-content:space-between;margin:0 0 10px;text-align:left;min-height:42px;flex-shrink:0;}
+.lists-entry span,.lists-icon{font-size:24px;color:var(--cyan);}
+#lists-backdrop{z-index:51;}
+.lists-sheet .alarm-title{flex-shrink:0;}
+.lists-body{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:0 2px 14px;}
+.lists-local-label{font-size:10px;letter-spacing:.09em;color:var(--muted);margin:0 0 12px;display:flex;align-items:center;gap:7px;}
+.lists-local-dot{width:8px;height:8px;background:var(--cyan);border-radius:50%;box-shadow:0 0 8px var(--cyan);flex-shrink:0;}
+.lists-controls,.lists-confirm{border:1px solid #487990;border-radius:12px;padding:12px;margin-bottom:12px;background:linear-gradient(135deg,#173f51bb,#142a3a99);}
+.lists-controls .section-tag,.lists-item-form .section-tag{display:block;margin-bottom:7px;}
+.lists-picker-row{display:flex;align-items:stretch;gap:8px;}
+.lists-picker-row .unsc-input{flex:1;min-width:0;width:auto;}
+.lists-picker-row .unsc-btn{flex-shrink:0;min-height:44px;}
+.lists-manage,.lists-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px;}
+.lists-manage #list-progress{flex:1;min-width:100px;color:#a2dbe8;font-size:12px;}
+.lists-manage button,.lists-actions button,.lists-item-tools button{min-height:36px;}
+.lists-inline-form{border-top:1px solid #457284;margin-top:10px;padding-top:10px;display:grid;gap:8px;}
+.lists-inline-form label{font-size:12px;color:var(--muted);}
+.lists-item-form{padding:0 0 10px;}
+.lists-items{display:grid;gap:9px;}
+.lists-item{border:1px solid #47b7ce9c;border-radius:11px;padding:9px;background:linear-gradient(135deg,#17475c9e,#1b3449b0);display:flex;align-items:center;gap:9px;min-width:0;}
+.lists-item.completed{background:#25374988;border-color:#42586f;}
+.lists-item-label{display:flex;align-items:center;gap:10px;flex:1;min-width:0;cursor:pointer;}
+.lists-item-label input{width:24px;height:24px;flex-shrink:0;accent-color:var(--cyan);}
+.lists-item-label span{font-size:14px;overflow-wrap:anywhere;white-space:pre-wrap;}
+.lists-item.completed .lists-item-label span{text-decoration:line-through;color:#91a7ba;}
+.lists-item-tools{display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end;}
+.lists-item-editor{width:100%;display:grid;gap:8px;}
+.lists-confirm{border-color:var(--danger);color:var(--text);overflow-wrap:anywhere;}
+.lists-empty{text-align:center;color:var(--muted);padding:18px 5px;font-size:13px;}
+.lists-footer{padding:10px 0 0;border-top:1px solid #487990;color:var(--muted);flex-shrink:0;font-size:11px;text-align:center;}
+@media(max-width:340px){.lists-item{flex-wrap:wrap;}.lists-item-tools{width:100%;}}
