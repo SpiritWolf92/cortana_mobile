@@ -1178,36 +1178,82 @@
         if(!force && fingerprint===listFingerprint)return;
         listFingerprint=fingerprint;alarmsList.replaceChildren();
         if(!alarms.length && !timers.length){alarmsList.textContent="No scheduled alarms or timers. Tap + to create one.";return;}
+        let openSwipeWrap=null;
+        const closeOpenSwipe=(except=null)=>{if(openSwipeWrap&&openSwipeWrap!==except){openSwipeWrap.classList.remove("open");openSwipeWrap=null;}};
+        const wrapSwipeCard=(card,label,onConfirmDelete)=>{
+          const wrap=document.createElement("div");wrap.className="schedule-swipe-wrap";
+          const bg=document.createElement("div");bg.className="schedule-swipe-bg";
+          const delBtn=document.createElement("button");delBtn.type="button";delBtn.className="schedule-swipe-delete";delBtn.textContent="Delete";delBtn.setAttribute("aria-label","Delete "+label);
+          delBtn.addEventListener("click",(e)=>{e.stopPropagation();if(window.confirm("Delete "+label+"?")){wrap.classList.remove("open");openSwipeWrap=null;onConfirmDelete();}else{wrap.classList.remove("open");openSwipeWrap=null;}});
+          bg.append(delBtn);wrap.append(bg,card);
+          let startX=0,startY=0,dx=0,dragging=false,locked=false,horizontal=false;
+          card.addEventListener("touchstart",(e)=>{
+            if(e.touches.length!==1)return;
+            startX=e.touches[0].clientX;startY=e.touches[0].clientY;dx=0;dragging=true;locked=false;horizontal=false;
+            closeOpenSwipe(wrap);
+          },{passive:true});
+          card.addEventListener("touchmove",(e)=>{
+            if(!dragging||e.touches.length!==1)return;
+            const mx=e.touches[0].clientX-startX;const my=e.touches[0].clientY-startY;
+            if(!locked){
+              if(Math.abs(mx)<10&&Math.abs(my)<10)return;
+              locked=true;horizontal=Math.abs(mx)>Math.abs(my)*1.4;
+              if(horizontal)wrap.classList.add("swiping");
+            }
+            if(!horizontal)return;
+            const base=wrap.classList.contains("open")?-88:0;
+            dx=Math.max(-108,Math.min(0,base+mx));
+            card.style.transform=`translateX(${dx}px)`;
+          },{passive:true});
+          const endSwipe=()=>{
+            if(!dragging)return;
+            dragging=false;wrap.classList.remove("swiping");
+            if(horizontal){
+              card.style.transform="";
+              const shouldOpen=dx<-48;
+              wrap.classList.toggle("open",shouldOpen);
+              openSwipeWrap=shouldOpen?wrap:null;
+            }
+            locked=false;horizontal=false;
+          };
+          card.addEventListener("touchend",endSwipe,{passive:true});
+          card.addEventListener("touchcancel",endSwipe,{passive:true});
+          return wrap;
+        };
         for(const r of timers){
           const card=document.createElement("article");card.className="alarm-card enabled schedule-card-timer";
           const d=new Date(Number(r.triggerAtMs));
-          const time=document.createElement("button");time.type="button";time.className="alarm-timebox";time.textContent="⏱ "+fmt(d.getHours(),d.getMinutes());time.setAttribute("aria-label","Edit timer "+(r.label||r.text||"Timer"));
+          const tLabel=r.label||r.text||"Timer";
+          const time=document.createElement("button");time.type="button";time.className="alarm-timebox";time.textContent="⏱ "+fmt(d.getHours(),d.getMinutes());time.setAttribute("aria-label","Edit timer "+tLabel);
           time.addEventListener("click",()=>openTimerEditor(r));
           const details=document.createElement("div");details.className="alarm-details";details.setAttribute("role","button");details.tabIndex=0;details.addEventListener("click",()=>openTimerEditor(r));details.addEventListener("keydown",e=>{if(e.key==="Enter")openTimerEditor(r);});
           const count=document.createElement("span");count.className="alarm-countdown";count.textContent=formatCountdownMs(Number(r.triggerAtMs));
-          const name=document.createElement("strong");name.textContent=r.label||r.text||"Timer";
+          const name=document.createElement("strong");name.textContent=tLabel;
           const rep=document.createElement("small");rep.textContent=(r.kind==="reminder"?"Reminder":"Timer")+" · At "+fmt(d.getHours(),d.getMinutes());
           details.append(count,name,rep);
-          const del=document.createElement("button");del.className="alarm-skip";del.type="button";del.textContent="✕";del.title="Cancel timer";del.setAttribute("aria-label","Cancel "+(r.label||r.text||"timer"));
-          del.addEventListener("click",()=>{wb?.cancelTimer?.(r.id);refreshAlarmsUi(true);});
+          const del=document.createElement("button");del.className="alarm-skip";del.type="button";del.textContent="✕";del.title="Cancel timer";del.setAttribute("aria-label","Cancel "+tLabel);
+          del.addEventListener("click",()=>{if(window.confirm("Delete "+tLabel+"?")){wb?.cancelTimer?.(r.id);refreshAlarmsUi(true);}});
           const spacer=document.createElement("span");spacer.className="perm-badge allowed";spacer.textContent="ON";
-          card.append(time,details,del,spacer);alarmsList.append(card);
+          card.append(time,details,del,spacer);
+          alarmsList.append(wrapSwipeCard(card,tLabel,()=>{wb?.cancelTimer?.(r.id);refreshAlarmsUi(true);}));
         }
         for(const a of alarms){
           const card=document.createElement("article");card.className="alarm-card "+(a.enabled?"enabled":"disabled");
-          const time=document.createElement("button");time.type="button";time.className="alarm-timebox";time.textContent="◷ "+clockText(a);time.setAttribute("aria-label","Edit "+a.label);
+          const aLabel=a.label||"Cortana Alarm";
+          const time=document.createElement("button");time.type="button";time.className="alarm-timebox";time.textContent="◷ "+clockText(a);time.setAttribute("aria-label","Edit "+aLabel);
           time.addEventListener("click",()=>openEditor(a));
           const details=document.createElement("div");details.className="alarm-details";details.setAttribute("role","button");details.tabIndex=0;details.addEventListener("click",()=>openEditor(a));details.addEventListener("keydown",e=>{if(e.key==="Enter")openEditor(a);});
           const count=document.createElement("span");count.className="alarm-countdown";count.textContent=countdown(a);
-          const name=document.createElement("strong");name.textContent=a.label||"Cortana Alarm";
+          const name=document.createElement("strong");name.textContent=aLabel;
           const rep=document.createElement("small");rep.textContent=(a.skipAtMs&&a.skipAtMs>Date.now()?"Skipped next · ":"")+"↻ "+repeatText(a);
           details.append(count,name,rep);
-          const skip=document.createElement("button");skip.className="alarm-skip";skip.type="button";skip.textContent=a.skipAtMs>Date.now()?"↶":"◴";skip.title=a.skipAtMs>Date.now()?"Undo skip":"Skip next occurrence";skip.setAttribute("aria-label",skip.title+" "+a.label);skip.disabled=!a.enabled||!a.repeatMask;
+          const skip=document.createElement("button");skip.className="alarm-skip";skip.type="button";skip.textContent=a.skipAtMs>Date.now()?"↶":"◴";skip.title=a.skipAtMs>Date.now()?"Undo skip":"Skip next occurrence";skip.setAttribute("aria-label",skip.title+" "+aLabel);skip.disabled=!a.enabled||!a.repeatMask;
           skip.addEventListener("click",()=>{const status=wb.skipNextAlarm(a.id);showAlarmsError(status==="succeeded"?"":("Skip "+status));refreshAlarmsUi(true);});
-          const [toggle,check]=makeToggle(!!a.enabled,"Enable "+a.label);
+          const [toggle,check]=makeToggle(!!a.enabled,"Enable "+aLabel);
           check.addEventListener("change",()=>{let status;if(a.isSnooze&&!check.checked){wb.cancelAlarm(a.id);status="succeeded";}else status=wb.setAlarmEnabled(a.id,check.checked);if(status!=="succeeded"){check.checked=!!a.enabled;showAlarmsError("Alarm "+status);}else showAlarmsError("");refreshAlarmsUi(true);});
           if(a.isSnooze){time.disabled=true;details.replaceWith(details.cloneNode(true));}
-          card.append(time,details,skip,toggle);alarmsList.append(card);
+          card.append(time,details,skip,toggle);
+          alarmsList.append(wrapSwipeCard(card,aLabel,()=>{wb?.cancelAlarm?.(a.id);refreshAlarmsUi(true);}));
         }
       } catch (_) {showAlarmsError("Could not load alarm state.");}
     }
@@ -1288,6 +1334,45 @@
     if (el.btnCloseAlarms && el.alarmsBackdrop) {
       el.btnCloseAlarms.addEventListener("click", () => { setFabOpen(false); el.alarmsBackdrop.classList.add("hidden"); });
     }
+
+    // v0.3.7 — Android Back navigation: close topmost active menu/editor/drawer/overlay first.
+    // Returns true if something was dismissed; false lets MainActivity background the app normally.
+    window.CortanaBackHandler = function () {
+      const openSwipe = document.querySelector(".schedule-swipe-wrap.open");
+      if (openSwipe) {
+        openSwipe.classList.remove("open");
+        return true;
+      }
+      if (fabMenu && !fabMenu.classList.contains("hidden")) {
+        setFabOpen(false);
+        return true;
+      }
+      const editorEl = $("alarm-editor");
+      if (editorEl && !editorEl.classList.contains("hidden")) {
+        closeEditor();
+        return true;
+      }
+      if (timerEditor && !timerEditor.classList.contains("hidden")) {
+        closeTimerEditor();
+        return true;
+      }
+      const overlayIds = [
+        "chats-backdrop",
+        "settings-backdrop",
+        "update-backdrop",
+        "prefs-backdrop",
+        "alarms-backdrop"
+      ];
+      for (const id of overlayIds) {
+        const node = $(id);
+        if (node && !node.classList.contains("hidden")) {
+          if (id === "alarms-backdrop") setFabOpen(false);
+          node.classList.add("hidden");
+          return true;
+        }
+      }
+      return false;
+    };
 
     if (alarmAddForm && inputAlarmTime) {
       alarmAddForm.addEventListener("submit", (e) => {

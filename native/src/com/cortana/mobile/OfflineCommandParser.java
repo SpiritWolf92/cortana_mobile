@@ -1,8 +1,10 @@
 package com.cortana.mobile;
 
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -19,9 +21,49 @@ public class OfflineCommandParser {
         Arrays.asList("clock", "calendar", "calculator", "settings", "music", "spotify")
     );
 
+    private static final Map<String, Integer> NUMBER_WORDS = new HashMap<>();
+    private static final Map<String, Integer> TENS_WORDS = new HashMap<>();
+    static {
+        NUMBER_WORDS.put("zero", 0);
+        NUMBER_WORDS.put("one", 1);
+        NUMBER_WORDS.put("a", 1);
+        NUMBER_WORDS.put("an", 1);
+        NUMBER_WORDS.put("two", 2);
+        NUMBER_WORDS.put("three", 3);
+        NUMBER_WORDS.put("four", 4);
+        NUMBER_WORDS.put("five", 5);
+        NUMBER_WORDS.put("six", 6);
+        NUMBER_WORDS.put("seven", 7);
+        NUMBER_WORDS.put("eight", 8);
+        NUMBER_WORDS.put("nine", 9);
+        NUMBER_WORDS.put("ten", 10);
+        NUMBER_WORDS.put("eleven", 11);
+        NUMBER_WORDS.put("twelve", 12);
+        NUMBER_WORDS.put("thirteen", 13);
+        NUMBER_WORDS.put("fourteen", 14);
+        NUMBER_WORDS.put("fifteen", 15);
+        NUMBER_WORDS.put("sixteen", 16);
+        NUMBER_WORDS.put("seventeen", 17);
+        NUMBER_WORDS.put("eighteen", 18);
+        NUMBER_WORDS.put("nineteen", 19);
+        TENS_WORDS.put("twenty", 20);
+        TENS_WORDS.put("thirty", 30);
+        TENS_WORDS.put("forty", 40);
+        TENS_WORDS.put("fifty", 50);
+        TENS_WORDS.put("sixty", 60);
+        TENS_WORDS.put("seventy", 70);
+        TENS_WORDS.put("eighty", 80);
+        TENS_WORDS.put("ninety", 90);
+    }
+
+    private static final String DUR_NUM =
+        "(?:\\d+|half\\s+(?:an?\\s+)?|quarter\\s+(?:of\\s+an?\\s+)?|a|an|"
+        + "(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[\\s-]+(?:one|two|three|four|five|six|seven|eight|nine))?|"
+        + "zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen)";
+
     private static final Pattern MULTI_STEP_RE = Pattern.compile("\\b(and then|then also|after that|and also)\\b");
     private static final Pattern TIMER_RE = Pattern.compile(
-        "^set\\s+(?:a\\s+)?timer\\s+(?:for\\s+)?(\\d+)\\s*(second|seconds|sec|secs|minute|minutes|min|mins|hour|hours|hr|hrs)(?:\\s+(?:for|called|named|to)\\s+(.+))?$"
+        "^set\\s+(?:a\\s+)?timer\\s+(?:for\\s+)?(" + DUR_NUM + ")\\s*(second|seconds|sec|secs|minute|minutes|min|mins|hour|hours|hr|hrs)(?:\\s+(?:for|called|named|to)\\s+(.+))?$"
     );
     // Accepts 13:10, 13-10, 13.10, 13 10, 1310, 630 pm, 11.39 AM, 7 o'clock pm.
     // Tightly scoped STT alias: "set [a/an] along" ONLY when structured as a valid alarm command with a valid time.
@@ -32,9 +74,9 @@ public class OfflineCommandParser {
     private static final Pattern ALARM_SHORT_RE = Pattern.compile(
         "^alarm\\s+(?:(\\d{3,4})|(\\d{1,2})(?:\\s*[:.\\-\\s]\\s*(\\d{2}))?(?:\\s*(?:o['’]?clock))?)\\s*(am|pm|a\\.m\\.|p\\.m\\.)?$"
     );
-    // Contextual reminder -> labeled timer ("Remind me in 30 minutes to check dinner")
+    // Contextual reminder -> labeled timer ("Remind me in 30 minutes to check dinner", "Remind me in five minutes to say hello")
     private static final Pattern REMINDER_IN_RE = Pattern.compile(
-        "^remind\\s+me\\s+in\\s+(\\d+)\\s*(second|seconds|sec|secs|minute|minutes|min|mins|hour|hours|hr|hrs|day|days)\\s+to\\s+(.+)$"
+        "^remind\\s+me\\s+in\\s+(" + DUR_NUM + ")\\s*(second|seconds|sec|secs|minute|minutes|min|mins|hour|hours|hr|hrs|day|days)\\s+to\\s+(.+)$"
     );
     // Contextual reminder -> labeled single alarm ("Remind me tomorrow at 08:00 to call Frank")
     private static final Pattern REMINDER_AT_RE = Pattern.compile(
@@ -101,17 +143,17 @@ public class OfflineCommandParser {
         try {
             Matcher tm = TIMER_RE.matcher(s);
             if (tm.matches()) {
-                int val = Integer.parseInt(tm.group(1));
-                int sec = val * unitMultiplier(tm.group(2));
+                int sec = parseDurationSeconds(tm.group(1), tm.group(2));
                 if (sec < 1 || sec > 86400) return null;
                 String label = tm.group(3) != null ? tm.group(3).trim() : "";
                 if (label.length() > 80) label = label.substring(0, 80);
                 JSONObject args = new JSONObject();
                 args.put("seconds", sec);
                 if (!label.isEmpty()) args.put("label", label);
+                String durLabel = formatDurationPhrase(sec, tm.group(1), tm.group(2));
                 String confirm = label.isEmpty()
-                    ? "Timer set for " + val + " " + tm.group(2) + "."
-                    : "Timer set for " + val + " " + tm.group(2) + ": " + label + ".";
+                    ? "Timer set for " + durLabel + "."
+                    : "Timer set for " + durLabel + ": " + label + ".";
                 return new ParsedCommand("timer.set", args, confirm);
             }
 
@@ -134,18 +176,18 @@ public class OfflineCommandParser {
             // Contextual reminder with relative duration -> labeled timer
             Matcher rm = REMINDER_IN_RE.matcher(s);
             if (rm.matches()) {
-                int val = Integer.parseInt(rm.group(1));
-                int sec = val * unitMultiplier(rm.group(2));
+                int sec = parseDurationSeconds(rm.group(1), rm.group(2));
                 String text = rm.group(3).trim();
                 if (sec < 1 || sec > 604800 || text.isEmpty() || text.length() > 160) return null;
                 if (sec <= 86400) {
                     JSONObject args = new JSONObject();
                     args.put("seconds", sec);
                     args.put("label", text);
+                    String durLabel = formatDurationPhrase(sec, rm.group(1), rm.group(2));
                     return new ParsedCommand(
                         "timer.set",
                         args,
-                        "Timer set for " + val + " " + rm.group(2) + " to " + text + "."
+                        "Timer set for " + durLabel + " to " + text + "."
                     );
                 }
                 JSONObject args = new JSONObject();
@@ -229,6 +271,56 @@ public class OfflineCommandParser {
             return null;
         }
         return null;
+    }
+
+    private static int parseDurationSeconds(String rawNum, String unit) {
+        if (rawNum == null || unit == null) return -1;
+        String n = rawNum.trim().toLowerCase(Locale.US);
+        int mult = unitMultiplier(unit);
+        if (n.startsWith("half")) {
+            if (mult < 60) return -1;
+            return mult / 2;
+        }
+        if (n.startsWith("quarter")) {
+            if (mult < 60) return -1;
+            return mult / 4;
+        }
+        int val = parseSpokenOrDigitInt(n);
+        if (val < 1) return -1;
+        return val * mult;
+    }
+
+    private static int parseSpokenOrDigitInt(String raw) {
+        if (raw == null) return -1;
+        String n = raw.trim().toLowerCase(Locale.US);
+        if (n.matches("\\d+")) {
+            try { return Integer.parseInt(n); } catch (NumberFormatException e) { return -1; }
+        }
+        if (NUMBER_WORDS.containsKey(n)) return NUMBER_WORDS.get(n);
+        if (TENS_WORDS.containsKey(n)) return TENS_WORDS.get(n);
+        String[] parts = n.split("[\\s-]+");
+        if (parts.length == 2 && TENS_WORDS.containsKey(parts[0]) && NUMBER_WORDS.containsKey(parts[1])) {
+            int ones = NUMBER_WORDS.get(parts[1]);
+            if (ones >= 1 && ones <= 9) return TENS_WORDS.get(parts[0]) + ones;
+        }
+        return -1;
+    }
+
+    private static String formatDurationPhrase(int totalSeconds, String rawNum, String unit) {
+        String n = rawNum != null ? rawNum.trim().toLowerCase(Locale.US) : "";
+        if (n.startsWith("half") || n.startsWith("quarter")) {
+            if (totalSeconds >= 3600 && totalSeconds % 3600 == 0) {
+                int h = totalSeconds / 3600;
+                return h + (h == 1 ? " hour" : " hours");
+            }
+            if (totalSeconds >= 60 && totalSeconds % 60 == 0) {
+                int m = totalSeconds / 60;
+                return m + (m == 1 ? " minute" : " minutes");
+            }
+            return totalSeconds + " seconds";
+        }
+        int val = parseSpokenOrDigitInt(n);
+        return (val > 0 ? String.valueOf(val) : n) + " " + unit;
     }
 
     private static int[] parseTimeGroups(String compact, String hStr, String mStr, String mer) {

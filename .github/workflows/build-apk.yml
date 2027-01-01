@@ -40,6 +40,7 @@ jobs:
           python3 tests/test_v034.py
           python3 tests/test_v035.py
           python3 tests/test_v036.py
+          python3 tests/test_v037.py
           npm run test:ui
           node tests/test_api_v034.cjs
           for f in www/js/*.js; do node --check "$f"; done
@@ -637,6 +638,9 @@ jobs:
                   public static final String KEY_LAST_LOCAL_MS = "last_local_latency_ms";
                   public static final String KEY_LAST_SERVER_MS = "last_server_latency_ms";
                   public static final String KEY_LAST_AUTHORITY = "last_execution_authority";
+                  public static final String KEY_LAST_VOICE_ERR_STAGE = "last_voice_error_stage";
+                  public static final String KEY_LAST_VOICE_ERR_CODE = "last_voice_error_code";
+                  public static final String KEY_LAST_VOICE_ERR_DETAIL = "last_voice_error_detail";
                   public static final String KEY_WAKE_WORD_STATUS = "wake_word_status";
                   public static final String KEY_WAKE_WORD_ERROR = "wake_word_error";
                   public static final String KEY_TIME_FORMAT_24H = CortanaAlarmStore.KEY_TIME_FORMAT_24H;
@@ -851,6 +855,9 @@ jobs:
                           out.put("lastLocalLatencyMs", p.getLong(KEY_LAST_LOCAL_MS, -1L));
                           out.put("lastServerLatencyMs", p.getLong(KEY_LAST_SERVER_MS, -1L));
                           out.put("lastExecutionAuthority", p.getString(KEY_LAST_AUTHORITY, "none"));
+                          out.put("lastVoiceErrorStage", p.getString(KEY_LAST_VOICE_ERR_STAGE, "none"));
+                          out.put("lastVoiceErrorCode", p.getInt(KEY_LAST_VOICE_ERR_CODE, 0));
+                          out.put("lastVoiceErrorDetail", p.getString(KEY_LAST_VOICE_ERR_DETAIL, ""));
                           out.put("wakeWordStatus", p.getString(KEY_WAKE_WORD_STATUS, "stopped"));
                           out.put("wakeWordError", p.getString(KEY_WAKE_WORD_ERROR, ""));
                           out.put("timeFormat24h", CortanaAlarmStore.is24HourDisplay(context));
@@ -1574,6 +1581,9 @@ jobs:
                       if (ACTION_TOGGLE.equals(act)) {
                           if (wakeWord != null) wakeWord.setPausedForTurn(true);
                           handleToggle();
+                          boolean keepWake = getSharedPreferences(WidgetBridge.PREFS_NAME, MODE_PRIVATE)
+                              .getBoolean(WidgetBridge.KEY_WAKE_WORD, false);
+                          return keepWake ? START_STICKY : START_NOT_STICKY;
                       }
                       return START_NOT_STICKY;
                   }
@@ -1799,7 +1809,8 @@ jobs:
                                   CortanaOrbWidget.updateAll(this, R.drawable.orb_idle);
                               }
                           } else {
-                              CortanaVoiceWidget.updateAll(this, "Voice failed", "RETRY");
+                              String label = classifyVoiceError(e);
+                              CortanaVoiceWidget.updateAll(this, label, "RETRY");
                               CortanaOrbWidget.updateAll(this, R.drawable.orb_error);
                           }
                       } finally {
@@ -2037,7 +2048,15 @@ jobs:
                       long serverStartMs = android.os.SystemClock.elapsedRealtime();
                       lastExecutionAuthority = "server";
                       fpPrefs.edit().putString(WidgetBridge.KEY_LAST_AUTHORITY, "server").apply();
-                      String cleanBase = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
+                      String cleanBase = DeviceProtocolClient.normalizeBase(baseUrl);
+                      if (cleanBase.isEmpty()) {
+                          recordVoiceDiag("config", 0, "Server URL missing");
+                          return "Open app to pair";
+                      }
+                      if (token == null || token.trim().isEmpty()) {
+                          recordVoiceDiag("auth", 401, "Missing device token");
+                          return "Open app to pair";
+                      }
                       boolean useTranscript = fastTranscript != null && !fastTranscript.trim().isEmpty();
                       URL url = new URL(cleanBase + (useTranscript ? "/api/chat" : "/api/voice/in?speak=" + (speak ? "true" : "false")));
                       HttpURLConnection conn = (HttpURLConnection) url.openConnection();
@@ -2046,7 +2065,8 @@ jobs:
                       conn.setConnectTimeout(10000);
                       conn.setReadTimeout(90000);
                       conn.setDoOutput(true);
-                      conn.setRequestProperty("Authorization", "Bearer " + token);
+                      conn.setRequestProperty("Authorization", "Bearer " + token.trim());
+                      conn.setRequestProperty("Accept", "text/event-stream, application/x-ndjson, application/json");
                       conn.setRequestProperty("Content-Type", useTranscript ? "application/json" : "audio/wav");
                       conn.setRequestProperty("X-Cortana-Request-Id", DeviceProtocolClient.newRequestId());
                       SharedPreferences dp = getSharedPreferences(WidgetBridge.PREFS_NAME, MODE_PRIVATE);
@@ -2066,12 +2086,18 @@ jobs:
 
                       int code = conn.getResponseCode();
                       if (code < 200 || code >= 300) {
-                          throw new IllegalStateException("HTTP " + code);
+                          String st = (code == 401 || code == 403) ? "auth" : "http";
+                          recordVoiceDiag(st, code, "HTTP " + code);
+                          if (activeConn == conn) activeConn = null;
+                          conn.disconnect();
+                          return (code == 401 || code == 403) ? "Auth HTTP " + code : "HTTP " + code;
                       }
 
                       boolean playedChunk = false;
                       boolean sawTurn = false;
                       String lastError = null;
+                      StringBuilder fallbackText = new StringBuilder();
+                      int parseSkips = 0;
                       try (InputStream in = conn.getInputStream();
                            BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
                           String line;
@@ -2079,7 +2105,20 @@ jobs:
                               if (isCancelled(myTurn)) return null;
                               String trimmed = line.trim();
                               if (trimmed.isEmpty()) continue;
-                              JSONObject obj = new JSONObject(trimmed);
+                              // Skip SSE metadata/comment lines and strip "data:" prefix (parity with www/js/api.js).
+                              if (trimmed.startsWith(":") || trimmed.startsWith("event:")
+                                      || trimmed.startsWith("id:") || trimmed.startsWith("retry:")) {
+                                  continue;
+                              }
+                              String payload = trimmed.startsWith("data:") ? trimmed.substring(5).trim() : trimmed;
+                              if (payload.isEmpty() || "[DONE]".equals(payload)) continue;
+                              JSONObject obj;
+                              try {
+                                  obj = new JSONObject(payload);
+                              } catch (org.json.JSONException je) {
+                                  parseSkips++;
+                                  continue;
+                              }
                               String type = obj.optString("type", "");
                               if ("transcript".equals(type)) {
                                   sawTurn = true;
@@ -2096,7 +2135,7 @@ jobs:
                                       String activeSid = getSharedPreferences(WidgetBridge.PREFS_NAME, MODE_PRIVATE)
                                           .getString(WidgetBridge.KEY_ACTIVE_SESSION, "");
                                       String ackStatus = actionRouter.handleActionEnvelope(data, activeSid);
-                                      new Thread(() -> protocolClient.sendAck(baseUrl, token, actionId, ackStatus), "CortanaDeviceAck").start();
+                                      new Thread(() -> protocolClient.sendAck(cleanBase, token, actionId, ackStatus), "CortanaDeviceAck").start();
                                   }
                               } else if ("assistant.complete".equals(type)) {
                                   sawTurn = true;
@@ -2104,23 +2143,61 @@ jobs:
                               } else if ("error".equals(type) || "voice.error".equals(type)) {
                                   String msg = obj.optString("text", "").trim();
                                   lastError = msg.isEmpty() ? type : (msg.length() > 26 ? msg.substring(0, 26) : msg);
+                                  recordVoiceDiag("stream", 0, lastError);
                               } else if ("audio".equals(type)) {
                                   JSONObject data = obj.optJSONObject("data");
-                                  String b64 = data != null ? data.optString("wav", "") : "";
+                                  String b64 = data != null ? data.optString("wav", "") : obj.optString("audioBase64", "");
                                   if (!b64.isEmpty()) {
                                       sawTurn = true;
                                       playedChunk = true;
-                                      setAnimatedState("speak", "Speaking...", "STOP");
-                                      updateNotification("Cortana is speaking...");
-                                      playWavBlocking(Base64.decode(b64, Base64.DEFAULT), myTurn);
+                                      try {
+                                          setAnimatedState("speak", "Speaking...", "STOP");
+                                          updateNotification("Cortana is speaking...");
+                                          playWavBlocking(Base64.decode(b64, Base64.DEFAULT), myTurn);
+                                      } catch (Exception ae) {
+                                          recordVoiceDiag("audio", 0, ae.getClass().getSimpleName());
+                                      }
                                   }
                               } else if ("done".equals(type) && !playedChunk) {
-                                  String b64 = obj.optString("audioBase64", "");
+                                  String b64 = obj.optString("audioBase64", obj.optString("audio", ""));
                                   if (!b64.isEmpty()) {
                                       sawTurn = true;
-                                      setAnimatedState("speak", "Speaking...", "STOP");
-                                      updateNotification("Cortana is speaking...");
-                                      playWavBlocking(Base64.decode(b64, Base64.DEFAULT), myTurn);
+                                      playedChunk = true;
+                                      try {
+                                          setAnimatedState("speak", "Speaking...", "STOP");
+                                          updateNotification("Cortana is speaking...");
+                                          playWavBlocking(Base64.decode(b64, Base64.DEFAULT), myTurn);
+                                      } catch (Exception ae) {
+                                          recordVoiceDiag("audio", 0, ae.getClass().getSimpleName());
+                                      }
+                                  }
+                              } else {
+                                  // Parity with www/js/api.js _extractPayload for /api/chat and SSE delta frames.
+                                  String d = obj.optString("delta", "");
+                                  if (d.isEmpty()) d = obj.optString("token", "");
+                                  if (d.isEmpty()) d = obj.optString("chunk", "");
+                                  String r = obj.optString("reply", "");
+                                  if (r.isEmpty()) r = obj.optString("text", "");
+                                  if (r.isEmpty()) r = obj.optString("content", "");
+                                  if (r.isEmpty()) r = obj.optString("message", "");
+                                  if (!d.isEmpty()) {
+                                      sawTurn = true;
+                                      fallbackText.append(d);
+                                  } else if (!r.isEmpty()) {
+                                      sawTurn = true;
+                                      lastAssistantReply = r;
+                                  }
+                                  String b64 = obj.optString("audioBase64", obj.optString("audio", ""));
+                                  if (!b64.isEmpty() && !playedChunk) {
+                                      sawTurn = true;
+                                      playedChunk = true;
+                                      try {
+                                          setAnimatedState("speak", "Speaking...", "STOP");
+                                          updateNotification("Cortana is speaking...");
+                                          playWavBlocking(Base64.decode(b64, Base64.DEFAULT), myTurn);
+                                      } catch (Exception ae) {
+                                          recordVoiceDiag("audio", 0, ae.getClass().getSimpleName());
+                                      }
                                   }
                               }
                           }
@@ -2128,12 +2205,51 @@ jobs:
                           if (activeConn == conn) activeConn = null;
                           conn.disconnect();
                       }
+                      if (fallbackText.length() > 0 && (lastAssistantReply == null || lastAssistantReply.isEmpty())) {
+                          lastAssistantReply = fallbackText.toString().trim();
+                      }
                       long elapsedServer = android.os.SystemClock.elapsedRealtime() - serverStartMs;
                       lastServerLatencyMs = elapsedServer;
                       fpPrefs.edit().putLong(WidgetBridge.KEY_LAST_SERVER_MS, elapsedServer).apply();
                       if (lastError != null) return lastError;
-                      if (!sawTurn) return "No speech heard";
+                      if (!sawTurn) {
+                          if (parseSkips > 0) {
+                              recordVoiceDiag("parse", 0, "Unrecognized stream format");
+                              return "Parse error";
+                          }
+                          recordVoiceDiag("stream", 0, "Empty response");
+                          return "No speech heard";
+                      }
+                      recordVoiceDiag("none", 0, "");
                       return null;
+                  }
+
+                  private void recordVoiceDiag(String stage, int code, String detail) {
+                      String safeDetail = detail == null ? "" : detail.trim();
+                      if (safeDetail.length() > 64) safeDetail = safeDetail.substring(0, 64);
+                      getSharedPreferences(WidgetBridge.PREFS_NAME, MODE_PRIVATE).edit()
+                          .putString(WidgetBridge.KEY_LAST_VOICE_ERR_STAGE, stage == null ? "none" : stage)
+                          .putInt(WidgetBridge.KEY_LAST_VOICE_ERR_CODE, code)
+                          .putString(WidgetBridge.KEY_LAST_VOICE_ERR_DETAIL, safeDetail)
+                          .apply();
+                  }
+
+                  private String classifyVoiceError(Exception e) {
+                      String cls = e.getClass().getSimpleName();
+                      if (e instanceof java.net.UnknownHostException) {
+                          recordVoiceDiag("connect", 0, "DNS lookup failed");
+                          return "Server not found";
+                      }
+                      if (e instanceof java.net.SocketTimeoutException) {
+                          recordVoiceDiag("connect", 0, "Connection timeout");
+                          return "Connect timeout";
+                      }
+                      if (e instanceof java.net.ConnectException) {
+                          recordVoiceDiag("connect", 0, "Connection refused");
+                          return "Server unreachable";
+                      }
+                      recordVoiceDiag("stream", 0, cls);
+                      return "Voice err: " + (cls.length() > 12 ? cls.substring(0, 12) : cls);
                   }
 
                   private void playWavBlocking(byte[] wav, long myTurn) {
@@ -2266,9 +2382,16 @@ jobs:
 
                   private void stopForegroundAndSelf() {
                       SharedPreferences p = getSharedPreferences(WidgetBridge.PREFS_NAME, MODE_PRIVATE);
-                      if (p.getBoolean(WidgetBridge.KEY_WAKE_WORD, false) && wakeWord != null) {
-                          wakeWord.suppressAfterPlayback();
-                          wakeWord.setPausedForTurn(false);
+                      if (p.getBoolean(WidgetBridge.KEY_WAKE_WORD, false)) {
+                          if (wakeWord != null) {
+                              wakeWord.suppressAfterPlayback();
+                              wakeWord.setPausedForTurn(false);
+                              if (!wakeWord.isRunning()) {
+                                  new Thread(this::ensureWakeWordStarted, "CortanaWakeResume").start();
+                              }
+                          } else {
+                              new Thread(this::ensureWakeWordStarted, "CortanaWakeResume").start();
+                          }
                           updateNotification("Listening for Hey Cortana");
                           return;
                       }
@@ -2403,6 +2526,21 @@ jobs:
                   public void onCreate(Bundle savedInstanceState) {
                       super.onCreate(savedInstanceState);
                       requestMissingMediaPermissions();
+                      getOnBackPressedDispatcher().addCallback(this, new androidx.activity.OnBackPressedCallback(true) {
+                          @Override
+                          public void handleOnBackPressed() {
+                              WebView wv = getBridge() != null ? getBridge().getWebView() : null;
+                              if (wv == null) {
+                                  moveTaskToBack(true);
+                                  return;
+                              }
+                              wv.evaluateJavascript("(function(){return Boolean(window.CortanaBackHandler && window.CortanaBackHandler());})()", result -> {
+                                  if (!"true".equals(result)) {
+                                      runOnUiThread(() -> moveTaskToBack(true));
+                                  }
+                              });
+                          }
+                      });
 
                       WebView webView = getBridge().getWebView();
                       if (webView != null) {

@@ -226,6 +226,8 @@ public class WakeWordDetector {
                         continue;
                     }
                     initRetries = 0;
+                    readFailures = 0;
+                    quietChunks = 0;
                     recorder.startRecording();
                     activeRecorder=recorder;
                     if(recorder.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING){
