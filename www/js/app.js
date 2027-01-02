@@ -202,6 +202,7 @@
     const dot=document.createElement("span");dot.className="conn-dot";dot.id="conn-dot";dot.dataset.conn=state;
     el.connLabel.replaceChildren(dot, document.createTextNode(" "+desc));
     el.connDot=dot;
+    const prefsCore=$("prefs-core-readiness");if(prefsCore)prefsCore.textContent=online?coreStatusLabel():(connState==="reconnecting"&&!offlineMode?"Connecting…":"Offline");
     $("landing-link").textContent = online ? "PC LINK: " + (coreReadiness === "ready" ? "CORE READY" : coreReadiness === "not_ready" ? "CORE NOT INITIALIZED" : "CHECKING CORE") : "PC LINK: OFFLINE / NOT INITIALIZED";
   }
   function setConn(state, _label) { connState = offlineMode ? "offline" : state; renderUnifiedStatus();
@@ -1066,6 +1067,7 @@
   $("btn-return-terminal").addEventListener("click", () => {
     el.prefsBackdrop.classList.add("hidden"); disconnectWs(); httpReachable=false; setConn("offline","Offline"); setCortanaState("idle"); switchScreen("landing");
   });
+  $("btn-prefs-updates")?.addEventListener("click",()=>{el.prefsBackdrop.classList.add("hidden");$("btn-open-update").click();});
   $("btn-open-update").addEventListener("click",()=>{ $("update-backdrop").classList.remove("hidden"); window.CortanaUpdater?.checkForUpdates({manual:true}); });
   $("btn-close-update").addEventListener("click",()=> $("update-backdrop").classList.add("hidden"));
 
@@ -1089,6 +1091,7 @@
     let use24Hour = localStorage.getItem(TIME_24H_KEY) !== "false";
     const tWake = document.getElementById("toggle-wake-word");
     const tMute = document.getElementById("toggle-mute");
+
     const dStatus = document.getElementById("meta-device-status");
     const wStatus = document.getElementById("meta-wake-status");
     const btnAlarmPerm = document.getElementById("btn-perm-alarm");

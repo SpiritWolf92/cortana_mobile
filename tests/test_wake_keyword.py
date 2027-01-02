@@ -55,6 +55,7 @@ public class WakeCheck {
    self.assertIn(x,restore)
   self.assertIn("super.onResume();\n                      restoreWakeOnForeground();",W)
   self.assertIn("instanceAlive=false",W)
+  self.assertIn("if(keyguard==null||keyguard.isKeyguardLocked())return;",W)
   self.assertIn("webWakePaused=intent.getBooleanExtra",W)
   self.assertIn("wakeWord.setPausedForTurn(webWakePaused || busy.get() || recording.get())",W)
   self.assertIn('VoiceFeedback.state("idle")',W)

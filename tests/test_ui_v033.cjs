@@ -37,6 +37,11 @@ const wait=()=>new Promise(r=>setTimeout(r,10));
  assert($("screen-chat").classList.contains("active"));
  assert.equal($("status-text").textContent,"OFFLINE");
  assert.equal($("conn-dot").dataset.conn,"offline");
+ $("btn-open-prefs").click();
+ assert(!$("prefs-advanced").open);$("prefs-advanced").open=true;assert($("prefs-advanced").open);
+ $("btn-prefs-updates").click();assert($("prefs-backdrop").classList.contains("hidden"));assert(!$("update-backdrop").classList.contains("hidden"));
+ $("btn-close-update").click();assert($("update-backdrop").classList.contains("hidden"));assert.equal(server,0);
+
  for(const status of ["succeeded","denied","failed"]){
    localStatus=status;
    $("chat-input").value="Turn on flashlight";$("btn-send").click();await wait();

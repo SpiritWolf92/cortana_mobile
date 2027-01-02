@@ -830,3 +830,28 @@ html, body {
 .orb-ring[data-state="listening"], .orb-ring[data-state="speaking"] {
   filter: brightness(calc(1 + var(--voice-level, 0) * .5));
 }
+
+/* Settings grouping; the existing sticky sheet header and scroll container stay intact. */
+#prefs-backdrop .prefs-group {
+  min-width:0; display:block; margin:0 0 10px; padding:10px 12px;
+  border:1px solid var(--border-dim); border-radius:8px; background:rgba(8,28,40,.45);
+}
+#prefs-backdrop .prefs-group-title {
+  font-size:13px; color:var(--cyan-soft); text-transform:uppercase; letter-spacing:.08em;
+  font-weight:700; margin:0 0 8px; line-height:1.35;
+}
+#prefs-backdrop .prefs-subheading {font-size:12px; color:var(--cyan-soft); margin:13px 0 6px;}
+#prefs-backdrop .prefs-group .sheet-actions {margin-top:6px;}
+#prefs-backdrop .prefs-group .btn-block {margin:4px 0;}
+#prefs-backdrop .prefs-group .unsc-input {min-width:0;max-width:100%;}
+#prefs-backdrop .prefs-group .toggle-row > span,
+#prefs-backdrop .prefs-group .meta-row > span {min-width:0;overflow-wrap:anywhere;}
+#prefs-backdrop .prefs-group .meta-row > span:last-child {max-width:64%;text-align:right;}
+#prefs-backdrop .prefs-group input[type=checkbox], #prefs-backdrop .prefs-group .perm-row button {flex-shrink:0;}
+#prefs-backdrop .prefs-group .perm-label {min-width:0;}
+#prefs-backdrop .prefs-group .field-label {overflow-wrap:anywhere;}
+#prefs-backdrop .prefs-advanced .prefs-group-title {cursor:pointer;margin:0;}
+#prefs-backdrop .prefs-advanced[open] .prefs-group-title {margin-bottom:8px;}
+#prefs-backdrop .prefs-advanced summary:focus-visible {outline:2px solid var(--cyan-soft);outline-offset:4px;}
+
+#prefs-backdrop .prefs-advanced:not([open]) > :not(summary) { display:none; }

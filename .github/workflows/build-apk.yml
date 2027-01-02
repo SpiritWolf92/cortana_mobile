@@ -48,6 +48,8 @@ jobs:
           python3 tests/test_native_reliability_v038.py
           node tests/test_terminal_v038.cjs
           node tests/test_terminal_layout.cjs
+          python3 tests/test_settings_control.py
+          node tests/test_settings_layout.cjs
           node tests/test_lists_v038.cjs
           node tests/test_ecosystem_lists.cjs
           node tests/test_voice_feedback.cjs
@@ -2889,6 +2891,8 @@ jobs:
                       if(wakeRestoreAttempted || CortanaVoiceService.hasLiveInstance()
                           || !p.getBoolean(WidgetBridge.KEY_WAKE_WORD,false)
                           || ContextCompat.checkSelfPermission(this,Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED) return;
+                      android.app.KeyguardManager keyguard=(android.app.KeyguardManager)getSystemService(KEYGUARD_SERVICE);
+                      if(keyguard==null||keyguard.isKeyguardLocked())return;
                       wakeRestoreAttempted=true;
                       Intent i=new Intent(this,CortanaVoiceService.class).setAction(CortanaVoiceService.ACTION_WAKE_ENABLE);
                       try {
