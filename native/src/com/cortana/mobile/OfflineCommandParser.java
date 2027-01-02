@@ -101,6 +101,8 @@ public class OfflineCommandParser {
         public final String action;
         public final JSONObject arguments;
         public final String confirmationText;
+        String executionSpeech;
+        String executionReply; // Local executor sets actual result, never inferred.
 
         public ParsedCommand(String action, JSONObject arguments, String confirmationText) {
             this.action = action;
@@ -141,6 +143,33 @@ public class OfflineCommandParser {
         if (MULTI_STEP_RE.matcher(s).find()) return null;
 
         try {
+            // Only explicit device-local or UTC time requests. Never steal geographic queries.
+            String q=s.replaceAll("^(?:can|could|would) you\\s+", "");
+            String prefix="(?:what(?:'s| is) (?:the )?|tell me (?:the )?|give me (?:the )?)?";
+            boolean utc=q.matches(prefix+"(?:current )?(?:utc|zulu|universal) time(?: now| right now)?")
+                ||q.matches("(?:what time is it|what(?:'s| is) the time) (?:in )?(?:utc|zulu)(?: now| right now)?");
+            boolean military=q.matches(prefix+"(?:current )?(?:military|24[ -]hour) time(?: now| right now)?")
+                ||q.matches("(?:what time is it|what(?:'s| is) the time) in (?:military|24[ -]hour) (?:time|format)");
+            boolean local=q.matches("(?:what time is it|what(?:'s| is) (?:the )?(?:current |local )?time|tell me (?:the )?(?:current |local )?time|give me (?:the )?(?:current |local )?time|current time|local time)(?: here| locally| right now| now)?");
+            if(utc||military||local)return new ParsedCommand("time.local",new JSONObject().put("format",utc?"utc":military?"military":is24Hour?"24":"12"),"");
+            String v="(?:(?:the|my) )?(?:(?:media|music|speaker) )?volume";
+            if(q.matches("(?:(?:turn|bring|put|set) "+v+" up|(?:turn|bring|put) up "+v+"|(?:raise|increase) "+v+"|volume up|louder|make it louder)"))
+                return new ParsedCommand("volume.adjust",new JSONObject().put("direction",1),"");
+            if(q.matches("(?:(?:turn|bring|put|set) "+v+" down|(?:turn|bring|put) down "+v+"|(?:lower|decrease|reduce) "+v+"|volume down|quieter|make it quieter)"))
+                return new ParsedCommand("volume.adjust",new JSONObject().put("direction",-1),"");
+            if(q.matches("(?:mute(?: "+v+"| (?:the )?(?:audio|sound|media))?|silence "+v+")"))
+                return new ParsedCommand("volume.mute",new JSONObject().put("muted",true),"");
+            if(q.matches("unmute(?: "+v+"| (?:the )?(?:audio|sound|media))?"))
+                return new ParsedCommand("volume.mute",new JSONObject().put("muted",false),"");
+            if(q.matches("(?:what(?:'s| is) "+v+"|what is "+v+" set to|tell me "+v+"|current "+v+")"))
+                return new ParsedCommand("volume.get",new JSONObject(),"");
+            Matcher vs=Pattern.compile("^(?:set|change|adjust|turn) "+v+"(?: to)? (.+?)(?: ?(?:%|percent))?$").matcher(q);
+            if(vs.matches()) {
+                String raw=vs.group(1).trim();
+                int pct=raw.matches("(?:one |a )?hundred")?100:parseSpokenOrDigitInt(raw);
+                if(pct<0||pct>100)return raw.matches("-?\\d+")?new ParsedCommand("volume.invalid",new JSONObject(),""):null;
+                return new ParsedCommand("volume.set",new JSONObject().put("percent",pct),"Media volume set to "+pct+" percent.");
+            }
             // Strict local-only skip. Generic skip requests require a unique repeating alarm.
             Matcher skip=Pattern.compile("^skip\\s+(?:the\\s+|my\\s+)?(?:next\\s+)?alarm(?:\\s+(?:called|named|for|at)\\s+(.+))?$").matcher(s);
             Matcher named=Pattern.compile("^skip\\s+(?:the\\s+|my\\s+)?(?:next\\s+)?(.{1,80})\\s+alarm$").matcher(s);
@@ -283,7 +312,12 @@ public class OfflineCommandParser {
         return null;
     }
 
+    public static String localSpeechMessage(ParsedCommand cmd,String status){
+        return cmd.executionSpeech!=null?cmd.executionSpeech:localResultMessage(cmd,status);
+    }
+
     public static String localResultMessage(ParsedCommand cmd,String status){
+        if(cmd.executionReply!=null)return cmd.executionReply;
         if("succeeded".equals(status))return cmd.confirmationText;
         if("alarm.skip_next".equals(cmd.action)){
             if("clarify".equals(status))return "Which repeating alarm should I skip? Say its exact label or time.";
