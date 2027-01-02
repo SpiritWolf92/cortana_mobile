@@ -70,6 +70,8 @@
   let activeRecorder = null;
   let startingRecorder=false;
   let currentAudio = null;
+  let nativeFeedback = {state:"idle",level:0};
+  let currentAudioMeter = null;
   let streamingNode = null;
   let sending = false;
   let syncingHistory = false;
@@ -101,13 +103,17 @@
     if (audioQueue.length === 0) {
       audioQueuePlaying = false;
       currentAudio = null;
+      currentAudioMeter = null;
+      if (turnState === "speaking") setCortanaState("idle");
       return;
     }
     audioQueuePlaying = true;
     const nextB64 = audioQueue.shift();
     try {
+      currentAudioMeter = window.CortanaVoiceFeedback.pcmMeter(Uint8Array.from(atob(nextB64), c => c.charCodeAt(0)));
       const a = new Audio(`data:audio/wav;base64,${nextB64}`);
       currentAudio = a;
+      setCortanaState("speaking");
       a.onended = () => drainAudioQueue();
       a.onerror = () => drainAudioQueue();
       const p = a.play();
@@ -184,8 +190,8 @@
 
   function renderUnifiedStatus() {
     const online = !offlineMode && ["http","online"].includes(connState);
-    const active = ["listening","thinking","speaking"].includes(turnState);
-    const state = active ? turnState : (online ? "ready" : "offline");
+    const feedback = window.CortanaVoiceFeedback.select({state:turnState,level:0}, nativeFeedback);
+    const state = feedback.state !== "idle" ? feedback.state : (online ? "ready" : "offline");
     el.statusOrb.dataset.state = state === "ready" ? "idle" : state;
     el.statusText.textContent = state.toUpperCase();
     const desc = state === "offline"
@@ -199,9 +205,24 @@
   function setConn(state, _label) { connState = offlineMode ? "offline" : state; renderUnifiedStatus(); }
   function setCortanaState(state) {
     turnState = ["idle","listening","thinking","speaking"].includes(state) ? state : "idle";
-    window.CortanaShow?.setTurnActive?.(turnState !== "idle");
     renderUnifiedStatus();
+    refreshVoiceFeedback();
   }
+
+  function refreshVoiceFeedback() {
+    if (document.hidden) return;
+    const previous = nativeFeedback.state;
+    try { nativeFeedback = window.CortanaVoiceFeedback.normalize(JSON.parse(window.CortanaWidget?.getVoiceFeedbackJson?.() || "{}")); }
+    catch (_) { nativeFeedback = {state:"idle",level:0}; }
+    if (previous !== nativeFeedback.state) renderUnifiedStatus();
+    const webLevel = turnState === "listening" ? (activeRecorder?.getLevel?.() || 0)
+      : turnState === "speaking" && currentAudio && !currentAudio.paused && currentAudioMeter
+        ? currentAudioMeter(currentAudio.currentTime) : 0;
+    const feedback = window.CortanaVoiceFeedback.select({state:turnState,level:webLevel},nativeFeedback);
+    el.statusOrb.style.setProperty("--voice-level", String(feedback.level));
+    window.CortanaShow?.updateVoiceFeedback?.(feedback);
+  }
+  setInterval(refreshVoiceFeedback, 80);
 
   function updateVoiceToggleUI() {
     el.btnVoiceToggle.textContent = speakReplies ? "Voice: ON" : "Voice: OFF";
@@ -223,6 +244,7 @@
     if (currentAudio) {
       currentAudio.pause();
       currentAudio = null;
+      currentAudioMeter = null;
     }
     if(!activeRecorder)pauseWake(false);
     el.voiceState.textContent = "Voice · ready";
@@ -239,6 +261,7 @@
       const blob = new Blob([bytes], { type: "audio/wav" });
       const url = URL.createObjectURL(blob);
       const audio = new Audio(url);
+      currentAudioMeter = window.CortanaVoiceFeedback.pcmMeter(bytes);
       pauseWake(true);
       currentAudio = audio;
       setCortanaState("speaking");
@@ -254,10 +277,10 @@
       };
       audio.onerror = () => {
         URL.revokeObjectURL(url);
-        pauseWake(false);
+        if (currentAudio === audio) { currentAudio=null; currentAudioMeter=null; setCortanaState("idle"); if(!activeRecorder)pauseWake(false); }
         el.voiceState.textContent = "Voice · playback error";
       };
-      audio.play().catch(() => {if(currentAudio===audio)currentAudio=null;pauseWake(false);URL.revokeObjectURL(url);showToast("Tap Reply Audio to play voice");});
+      audio.play().catch(() => {if(currentAudio===audio){currentAudio=null;currentAudioMeter=null;setCortanaState("idle");if(!activeRecorder)pauseWake(false);}URL.revokeObjectURL(url);showToast("Tap Reply Audio to play voice");});
     } catch (_) {
       pauseWake(false);showToast("Invalid audio payload");
     }

@@ -15,6 +15,8 @@
   let mediaStream = null;
   let cameraGeneration = 0;
   let turnActive = false;
+  let haloState = "idle";
+  let haloLevel = 0;
   let facingMode = "user";
   let pendingAttachment = null;
 
@@ -358,8 +360,49 @@
     }, ssTimeoutMs);
   }
 
+  function paintHalo(state, level) {
+    const halo = $("ss-halo"), label = $("ss-state"), content = $("ss-content"), bars = $("ss-halo-bars");
+    if (!halo || !bars) return;
+    halo.dataset.state = state;
+    halo.dataset.level = String(level);
+    if (content) content.dataset.state = state;
+    if (label) label.textContent = state === "idle" ? "STANDBY" : state.toUpperCase();
+    if (!bars.children.length) {
+      for(let i=0;i<72;i++) {
+        const line=document.createElementNS("http://www.w3.org/2000/svg","line");
+        const angle=i*Math.PI/36;
+        line.setAttribute("x1",String(200+178*Math.cos(angle)));
+        line.setAttribute("y1",String(200+178*Math.sin(angle)));
+        bars.appendChild(line);
+      }
+    }
+    // Symmetric peak envelope, not a simulated spectrum. No level => zero length.
+    const radius=178+20*Math.sqrt(level);
+    Array.from(bars.children).forEach((line,i)=>{
+      const angle=i*Math.PI/36;
+      line.setAttribute("x2",String(200+radius*Math.cos(angle)));
+      line.setAttribute("y2",String(200+radius*Math.sin(angle)));
+    });
+  }
+
+  function updateVoiceFeedback(snapshot) {
+    const state=["listening","thinking","speaking"].includes(snapshot?.state)?snapshot.state:"idle";
+    const level=["listening","speaking"].includes(state)&&Number.isFinite(snapshot?.level)?Math.max(0,Math.min(1,snapshot.level)):0;
+    const changed=haloState!==state;
+    if (changed || haloLevel!==level) paintHalo(state, level);
+    haloState=state; haloLevel=level;
+    if (changed) setTurnActive(state!=="idle");
+  }
+
+  function setTurnActive(active) {
+    turnActive=Boolean(active);
+    if (turnActive) clearIdleTimer();
+    else resetIdleTimer();
+  }
+
   function init() {
     loadScreensaverPrefs();
+    paintHalo(haloState, haloLevel);
 
     $("btn-camera")?.addEventListener("click", () => (isCameraActive() ? stopCamera() : startCamera()));
     $("btn-camera-capture")?.addEventListener("click", captureFrame);
@@ -430,11 +473,8 @@
     clearPendingAttachment,
     showScreensaver,
     wakeScreensaver,
-    setTurnActive(active) {
-      turnActive = Boolean(active);
-      if (turnActive) wakeScreensaver();
-      else resetIdleTimer();
-    }
+    setTurnActive,
+    updateVoiceFeedback
   };
 
   if (document.readyState === "loading") {

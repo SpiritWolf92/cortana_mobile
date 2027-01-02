@@ -962,3 +962,34 @@ html, body {
   letter-spacing: 0.14em;
   color: rgba(126, 227, 255, 0.42);
 }
+
+/* Show-only clock Halo: real measured peak controls radial bar length. */
+.ss-content { position: relative; width: min(88vw, 84vh); height: min(88vw, 84vh);
+  display:flex; flex-direction:column; align-items:center; justify-content:center; padding:0; }
+.ss-halo { position:absolute; inset:0; color:#45d6ee; pointer-events:none; }
+.ss-halo svg { width:100%; height:100%; overflow:visible; fill:none; }
+.halo-outer,.halo-inner { stroke:currentColor; stroke-width:1; opacity:.35; }
+.halo-inner { opacity:.17; }
+#ss-halo-bars line { stroke:currentColor; stroke-linecap:round; stroke-width:2; opacity:0; }
+.ss-halo[data-state="listening"] { color:#3ce09c; }
+.ss-halo[data-state="speaking"] { color:#45d6ee; }
+.ss-halo[data-state="thinking"] { color:#f2c95c; }
+.ss-halo[data-state="listening"] .halo-outer,.ss-halo[data-state="speaking"] .halo-outer,
+.ss-halo[data-state="thinking"] .halo-outer { opacity:.9; stroke-width:2; }
+.ss-halo[data-state="listening"] #ss-halo-bars line,.ss-halo[data-state="speaking"] #ss-halo-bars line { opacity:.85; }
+.halo-processing { stroke:currentColor; stroke-width:3; stroke-dasharray:75 130 16 120; opacity:0; transform-origin:200px 200px; }
+.ss-halo[data-state="thinking"] .halo-processing { opacity:1; animation:halo-spin 8s linear infinite; }
+@keyframes halo-spin { to { transform:rotate(360deg); } }
+@media (prefers-reduced-motion:reduce) { .halo-processing { animation:none!important; } }
+.ss-state { color:#7ee3ff; font-size:11px; letter-spacing:.22em; margin-bottom:12px; }
+.ss-content[data-state="listening"] .ss-state { color:#3ce09c; }
+.ss-content[data-state="thinking"] .ss-state { color:#f2c95c; }
+.ss-time { font-size:clamp(42px, 11vw, 19vh); }
+.ss-ampm { font-size:clamp(12px, 2vw, 4vh); }
+.ss-date { font-size:clamp(12px, 2vw, 3vh); }
+.ss-hint { font-size:clamp(8px, 1.35vw, 2vh); letter-spacing:.04em; margin-top:16px; }
+
+/* Actual audio peak changes the orb glow; state is still visible on silence. */
+.orb-ring[data-state="listening"], .orb-ring[data-state="speaking"] {
+  filter: brightness(calc(1 + var(--voice-level, 0) * .5));
+}

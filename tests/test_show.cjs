@@ -35,6 +35,18 @@ function pass(name){count++;console.log("PASS "+name);}
   show.showScreensaver();assert(!isHidden("screensaver-overlay"));assert.equal($("ss-ampm").textContent,"");assert.match($("ss-time").textContent,/^\d{2}:\d{2}$/);assert(brightness.at(-1)<1);pass("Offline clock and native dim request");
   $("screensaver-overlay").click();assert(isHidden("screensaver-overlay"));assert.equal(brightness.at(-1),-1);pass("Touch wake restores system brightness");
   show.setTurnActive(true);show.showScreensaver();assert(isHidden("screensaver-overlay"));show.setTurnActive(false);pass("Standby cannot interrupt active voice/chat turn");
+  show.showScreensaver();
+  show.updateVoiceFeedback({state:"listening",level:0});
+  assert(!isHidden("screensaver-overlay")); assert.equal($("ss-halo").dataset.state,"listening");
+  const line=$("ss-halo-bars").firstChild;
+  assert.equal(line.getAttribute("x1"),line.getAttribute("x2"));
+  show.updateVoiceFeedback({state:"listening",level:.25});
+  assert(Number(line.getAttribute("x2"))>Number(line.getAttribute("x1")));
+  show.updateVoiceFeedback({state:"thinking",level:1});
+  assert.equal($("ss-halo").dataset.level,"0"); assert.equal($("ss-state").textContent,"THINKING");
+  show.updateVoiceFeedback({state:"speaking",level:.5}); assert.equal($("ss-halo").dataset.level,"0.5");
+  show.updateVoiceFeedback({state:"idle",level:.9}); assert.equal($("ss-halo").dataset.level,"0");
+  assert(!isHidden("screensaver-overlay"));pass("Clock stays visible through measured native voice turn; silence and idle do not fabricate bars");
   show.showScreensaver();$("alarm-banner").classList.remove("hidden");await new Promise(r=>w.setTimeout(r,0));assert(isHidden("screensaver-overlay"));assert.equal(brightness.at(-1),-1);$("alarm-banner").classList.add("hidden");pass("Ringing alarm interrupts standby");
   w.fetch=async url=>{assert.equal(url,"https://api.github.com/repos/SpiritWolf92/cortana_mobile/releases?per_page=100&page=1");return {ok:true,json:async()=>[]};};
   w.eval(text("www/js/updater.js"));await new Promise(r=>w.setTimeout(r,0));
@@ -60,5 +72,5 @@ function pass(name){count++;console.log("PASS "+name);}
   await assert.rejects(api.sendImageMessage("http://local","token",new Blob([new Uint8Array(4*1024*1024+1)]),opts),/4 MB/);
   await assert.rejects(api.sendImageMessage("http://local","token",blob,{...opts,mimeType:"text/plain"}),/Unsupported/);
   pass("Empty, oversize and unsupported images rejected before networking");
-  console.log("SHOW CORPUS PASSED "+count+"/12");assert.equal(count,12);
+  console.log("SHOW CORPUS PASSED "+count+"/13");assert.equal(count,13);
 })().catch(e=>{console.error(e);process.exit(1)});

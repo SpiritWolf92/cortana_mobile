@@ -24,9 +24,12 @@ window.CortanaWav = {
     const processor = ctx.createScriptProcessor(4096, 1, 1);
     const chunks = [];
     let totalSamples = 0;
+    let peak = 0;
 
     processor.onaudioprocess = (ev) => {
       const input = ev.inputBuffer.getChannelData(0);
+      peak = 0;
+      for (const sample of input) peak = Math.max(peak, Math.abs(sample));
       const copy = new Float32Array(input.length);
       copy.set(input);
       chunks.push(copy);
@@ -37,6 +40,7 @@ window.CortanaWav = {
     processor.connect(ctx.destination);
 
     return {
+      getLevel: () => peak,
       stop: async () => {
         processor.disconnect();
         source.disconnect();

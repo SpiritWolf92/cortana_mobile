@@ -48,6 +48,10 @@ jobs:
           node tests/test_terminal_v038.cjs
           node tests/test_terminal_layout.cjs
           node tests/test_lists_v038.cjs
+          node tests/test_voice_feedback.cjs
+          mkdir -p /tmp/cortana-voice-feedback-test
+          javac -d /tmp/cortana-voice-feedback-test native/src/com/cortana/mobile/VoiceFeedback.java tests/VoiceFeedbackTest.java
+          java -cp /tmp/cortana-voice-feedback-test VoiceFeedbackTest
           npm run test:ui
           node tests/test_api_v034.cjs
           node tests/test_show.cjs
@@ -732,6 +736,9 @@ jobs:
                       }
                       return offlineStt;
                   }
+
+                  @JavascriptInterface
+                  public String getVoiceFeedbackJson() { return VoiceFeedback.json(); }
 
                   @JavascriptInterface
                   public void warmLocalSpeechAsync() {
@@ -1676,6 +1683,7 @@ jobs:
 
                   @Override
                   public void onDestroy() {
+                      VoiceFeedback.state("idle");
                       if (wakeWord != null) {
                           wakeWord.release();
                           wakeWord = null;
@@ -1800,6 +1808,7 @@ jobs:
                   }
 
                   private void cancelActiveTurn() {
+                      VoiceFeedback.state("idle");
                       turnSeq.incrementAndGet();
                       cancelledByUser = true;
                       recording.set(false);
@@ -1931,6 +1940,7 @@ jobs:
                                   int a = Math.abs((int) s);
                                   if (a > peak) peak = a;
                               }
+                              if (!isCancelled(myTurn)) VoiceFeedback.peak("listening", peak);
                               long now = System.currentTimeMillis();
                               if (speechStart < 0) {
                                   if (peak >= threshold) {
@@ -2054,6 +2064,7 @@ jobs:
                                       int a = Math.abs((int)(short)((buf[i] & 0xff) | (buf[i+1] << 8)));
                                       sum += a; peak = Math.max(peak, a);
                                   }
+                                  if (!isCancelled(myTurn)) VoiceFeedback.peak("listening", peak);
                                   double mean = sum / (double)(n / 2);
                                   double threshold = Math.max(550, Math.min(2500, floor * 3.0));
                                   boolean loud = peak >= threshold && mean >= Math.max(80, floor * 1.4);
@@ -2520,6 +2531,21 @@ jobs:
                           int bytesPerFrame = Math.max(2, channels * (bits / 8));
                           int totalFrames = dataLen / bytesPerFrame;
                           track.play();
+                          final int pcmOffset = dataOffset, pcmLength = dataLen, pcmRate = rate;
+                          final java.util.concurrent.atomic.AtomicBoolean measuring = new java.util.concurrent.atomic.AtomicBoolean(true);
+                          Thread meter = new Thread(() -> {
+                              try {
+                                  while (measuring.get() && !isCancelled(myTurn) && activeTrack == track) {
+                                      int head = track.getPlaybackHeadPosition();
+                                      int offset = Math.min(pcmLength, Math.max(0, head) * bytesPerFrame);
+                                      int count = Math.min(pcmLength - offset, Math.max(2, pcmRate / 25 * bytesPerFrame));
+                                      VoiceFeedback.peak("speaking", VoiceFeedback.pcmPeak(wav, pcmOffset + offset, count));
+                                      Thread.sleep(40);
+                                  }
+                              } catch (Exception ignored) {}
+                          }, "CortanaVoiceMeter");
+                          meter.start();
+                          try {
                           track.write(wav, dataOffset, dataLen);
                           long waitDeadline = System.currentTimeMillis() + Math.max(500L, (totalFrames * 1000L / Math.max(1, rate)) + 400L);
                           while (!isCancelled(myTurn) && System.currentTimeMillis() < waitDeadline) {
@@ -2527,6 +2553,12 @@ jobs:
                               try { Thread.sleep(40); } catch (InterruptedException ignored) { break; }
                           }
                           track.stop();
+                          } finally {
+                              measuring.set(false);
+                              meter.interrupt();
+                              try { meter.join(100); } catch (InterruptedException ignored) {}
+                              VoiceFeedback.peak("speaking", 0);
+                          }
                       } catch (Exception ignored) {
                       } finally {
                           if (activeTrack == track) activeTrack = null;
@@ -2535,6 +2567,7 @@ jobs:
                   }
 
                   private void setAnimatedState(String mode, String status, String label) {
+                      VoiceFeedback.state(mode);
                       animMode = mode;
                       animStatus = status;
                       animLabel = label;
@@ -2602,6 +2635,7 @@ jobs:
                   }
 
                   private void stopForegroundAndSelf() {
+                      VoiceFeedback.state("idle");
                       SharedPreferences p = getSharedPreferences(WidgetBridge.PREFS_NAME, MODE_PRIVATE);
                       if (p.getBoolean(WidgetBridge.KEY_WAKE_WORD, false)) {
                           if (wakeWord != null) {

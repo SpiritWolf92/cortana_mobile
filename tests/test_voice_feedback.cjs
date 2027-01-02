@@ -1,0 +1,17 @@
+const assert=require("node:assert/strict");
+require("../www/js/voice-feedback.js");
+const f=globalThis.CortanaVoiceFeedback;
+assert.deepEqual(f.select({state:"idle"},{state:"listening",level:.25}),{state:"listening",level:.25});
+assert.deepEqual(f.select({state:"thinking"},{state:"speaking",level:.75}),{state:"thinking",level:0});
+assert.deepEqual(f.select({state:"speaking",level:.5},{state:"idle"}),{state:"speaking",level:.5});
+assert.deepEqual(f.normalize({state:"idle",level:1}),{state:"idle",level:0});
+assert.deepEqual(f.normalize({state:"listening",level:NaN}),{state:"listening",level:0});
+const wav=Buffer.alloc(44+3200);
+wav.write("RIFF",0);wav.writeUInt32LE(wav.length-8,4);wav.write("WAVEfmt ",8);
+wav.writeUInt32LE(16,16);wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);
+wav.writeUInt32LE(16000,24);wav.writeUInt16LE(16,34);wav.write("data",36);wav.writeUInt32LE(3200,40);
+wav.writeInt16LE(-16384,44+1280);
+const meter=f.pcmMeter(wav);
+assert.equal(meter(0),0);assert.equal(meter(.04),.5);assert.equal(meter(2),0);
+assert.equal(f.pcmMeter(Buffer.from("invalid"))(1),0);
+console.log("VOICE FEEDBACK PASS: native/web priority, real PCM, silence, invalid and idle");

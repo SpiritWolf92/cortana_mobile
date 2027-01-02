@@ -420,18 +420,28 @@
   <!-- STANDBY / CLOCK SCREEN SAVER OVERLAY (works 100% offline) -->
   <div id="screensaver-overlay" class="screensaver-overlay hidden" role="dialog" aria-modal="true" aria-label="Standby clock">
     <div id="ss-content" class="ss-content">
-      <div class="ss-tag">UNSC // CORTANA SHOW · STANDBY</div>
+      <div class="ss-tag">UNSC // CTN-2198-5 SHOW</div>
+      <div id="ss-halo" class="ss-halo" data-state="idle" aria-hidden="true">
+        <svg viewBox="0 0 400 400" focusable="false">
+          <circle class="halo-outer" cx="200" cy="200" r="178"/>
+          <circle class="halo-inner" cx="200" cy="200" r="167"/>
+          <circle class="halo-processing" cx="200" cy="200" r="175"/>
+          <g id="ss-halo-bars"></g>
+        </svg>
+      </div>
+      <div id="ss-state" class="ss-state" role="status">STANDBY</div>
       <div class="ss-time-row">
         <span id="ss-time" class="ss-time">12:00</span>
         <span id="ss-ampm" class="ss-ampm">AM</span>
       </div>
       <div id="ss-date" class="ss-date">Friday, January 1</div>
-      <div class="ss-hint">Tap anywhere or say "Hey Cortana" to wake</div>
+      <div class="ss-hint">Tap anywhere to return · Say "Hey Cortana" to speak</div>
     </div>
   </div>
 
   <script src="js/api.js"></script>
   <script src="js/wav.js"></script>
+  <script src="js/voice-feedback.js"></script>
   <script src="js/updater.js"></script>
   <script src="js/terminal.js"></script>
   <script src="js/app.js"></script>

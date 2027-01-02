@@ -16,7 +16,7 @@ async function setup(){
   w.CORTANA_API={normalizeUrl:s=>s,fetchStatus:async()=>{serverCalls++;return {};},sendChat:async()=>{serverCalls++;return {};},sendVoiceWav:async()=>{serverCalls++;return {};},fetchHistory:async()=>{serverCalls++;return [];},wsUrl:()=>"wss://cortana.local/ws"};
   w.CortanaUpdater={checkForUpdates:async()=>{}};
   w.CortanaWidget={saveConfig:()=>{},warmLocalSpeechAsync:()=>{},getLocalSpeechWarmStatus:()=>"ready",getDeviceStateJson:()=>JSON.stringify({phoneActionsEnabled:false,localFastPathEnabled:true,exactAlarmAllowed:false}),listAlarmsJson:()=>JSON.stringify({alarms:[],exactAllowed:false,ringingId:""})};
-  w.eval(terminal);w.eval(app);w.eval(lists);await new Promise(resolve=>setImmediate(resolve));
+  w.eval(terminal);w.eval(fs.readFileSync(path.join(root,"www/js/voice-feedback.js"),"utf8"));w.eval(app);w.eval(lists);await new Promise(resolve=>setImmediate(resolve));
   const submit=id=>$(id).dispatchEvent(new w.Event("submit",{cancelable:true}));
   return {dom,w,$,submit};
 }
