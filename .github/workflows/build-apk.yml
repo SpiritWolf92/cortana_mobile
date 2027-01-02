@@ -3,7 +3,7 @@ name: Build Cortana Mobile APK
 on:
   push:
     tags: [ "v*" ]
-    branches: [ "mobile-v0.3.10-ecosystem", "mobile-local-utility-candidate", "mobile-cortana-wake-candidate" ]
+    branches: [ "mobile-v0.3.10-ecosystem", "mobile-local-utility-candidate", "mobile-cortana-wake-candidate", "mobile-core-status-widget-candidate" ]
   workflow_dispatch:
 
 permissions:
@@ -45,6 +45,8 @@ jobs:
           python3 tests/test_schedule_v038.py
           python3 tests/test_local_device_utility.py
           python3 tests/test_wake_keyword.py
+          python3 tests/test_core_status_widget.py
+          python3 tests/test_fullscreen_permission.py
           python3 tests/test_native_reliability_v038.py
           node tests/test_terminal_v038.cjs
           node tests/test_terminal_layout.cjs
@@ -247,6 +249,11 @@ jobs:
                   orb_meta = ET.SubElement(orb_r, "meta-data")
                   orb_meta.set(f"{ns}name", "android.appwidget.provider")
                   orb_meta.set(f"{ns}resource", "@xml/cortana_orb_widget_info")
+
+              status_r = ET.SubElement(app, "receiver", {f"{ns}name": ".CoreStatusWidget", f"{ns}exported": "false", f"{ns}label": "Cortana Core Status"})
+              status_if = ET.SubElement(status_r, "intent-filter")
+              ET.SubElement(status_if, "action", {f"{ns}name": "android.appwidget.action.APPWIDGET_UPDATE"})
+              ET.SubElement(status_r, "meta-data", {f"{ns}name": "android.appwidget.provider", f"{ns}resource": "@xml/cortana_core_status_widget_info"})
 
               has_service = any(
                   s.attrib.get(f"{ns}name") == ".CortanaVoiceService"
@@ -646,6 +653,23 @@ jobs:
           pkg_dir = "android/app/src/main/java/com/cortana/mobile"
           os.makedirs(pkg_dir, exist_ok=True)
 
+          write_res("layout/cortana_core_status_widget.xml", """
+          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              android:id="@+id/core_status_root" android:layout_width="match_parent" android:layout_height="match_parent"
+              android:orientation="vertical" android:gravity="center" android:background="@android:color/transparent"
+              android:padding="0dp">
+              <TextView android:id="@+id/core_status_label" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                  android:fontFamily="monospace" android:textSize="12sp" android:textStyle="bold" android:textColor="#69F0D5"/>
+              <TextView android:id="@+id/core_status_checked" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                  android:fontFamily="monospace" android:textSize="9sp" android:textColor="#9AC0D0"/>
+          </LinearLayout>
+          """)
+          write_res("xml/cortana_core_status_widget_info.xml", """
+          <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+              android:initialLayout="@layout/cortana_core_status_widget" android:minWidth="140dp" android:minHeight="32dp"
+              android:resizeMode="horizontal" android:updatePeriodMillis="1800000" android:widgetCategory="home_screen|keyguard"/>
+          """)
+
           # WidgetBridge.java: persists pairing URL/token/speak into SharedPreferences for the background widget.
           with open(os.path.join(pkg_dir, "WidgetBridge.java"), "w", encoding="utf-8") as f:
               f.write(textwrap.dedent("""\
@@ -752,7 +776,19 @@ jobs:
                           .putBoolean(KEY_SPEAK, speak)
                           .putBoolean(KEY_HANDS_FREE, handsFree)
                           .apply();
+                      if (changed) CoreStatusWidget.pairingChanged(context);
                   }
+
+                  @JavascriptInterface
+                  public boolean isCoreStatusWidgetEnabled() {
+                      return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getBoolean(CoreStatusWidget.KEY_ENABLED, false);
+                  }
+                  @JavascriptInterface
+                  public void setCoreStatusWidgetEnabled(boolean enabled) { CoreStatusWidget.enabled(context, enabled); }
+                  @JavascriptInterface
+                  public void setCoreStatusWidgetPaused(boolean paused) { CoreStatusWidget.pause(context,paused); }
+                  @JavascriptInterface
+                  public void setCoreStatusWidgetSnapshot(String status) { CoreStatusWidget.snapshot(context,status); }
 
                   @JavascriptInterface
                   public void setActiveSessionId(String sessionId) {
@@ -950,7 +986,16 @@ jobs:
                           out.put("spotifyAuthorized",p.getBoolean("spotify_authorized",false));
                           out.put("wakeInput",p.getBoolean(KEY_WAKE_WORD,false)?(age>=0&&age<5000?p.getString("wake_input","Waiting for samples"):"No recent microphone samples"+(p.getLong("wake_last_hit",0)>0?" · previous trigger recorded":"")):"Off");
                           android.app.NotificationManager full=context.getSystemService(android.app.NotificationManager.class);
-                          out.put("fullScreenAlarmAllowed",android.os.Build.VERSION.SDK_INT<34||(full!=null&&full.canUseFullScreenIntent()));
+                          boolean fullManaged=android.os.Build.VERSION.SDK_INT>=34;
+                          boolean fullKnown=!fullManaged||full!=null;
+                          boolean fullAllowed=!fullManaged||(full!=null&&full.canUseFullScreenIntent());
+                          boolean fullHistory=p.getBoolean(FullScreenAlarmPolicy.KEY_EVER_ALLOWED,false);
+                          boolean fullObserved=FullScreenAlarmPolicy.remember(fullHistory,fullManaged,fullAllowed);
+                          if(fullObserved!=fullHistory)p.edit().putBoolean(FullScreenAlarmPolicy.KEY_EVER_ALLOWED,fullObserved).apply();
+                          out.put("fullScreenAlarmAllowed",fullAllowed);
+                          out.put("fullScreenAlarmManaged",fullManaged);
+                          out.put("fullScreenAlarmKnown",fullKnown);
+                          out.put("fullScreenAlarmStatus",FullScreenAlarmPolicy.status(fullKnown,fullAllowed,fullObserved));
                           out.put("exactAlarmAllowed", CortanaAlarmStore.canScheduleExact(context));
                           android.app.NotificationManager nm = (android.app.NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
                           out.put("dndAllowed", android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.M || (nm != null && nm.isNotificationPolicyAccessGranted()));
@@ -2962,7 +3007,7 @@ jobs:
               --key-pass "env:KEY_PASSWORD" \
               --out app/build/outputs/apk/debug/Cortana-Mobile.apk \
               app/build/outputs/apk/debug/app-debug.apk
-          elif [[ "$GITHUB_REF" == refs/tags/* || "$GITHUB_REF" == refs/heads/mobile-v0.3.10-ecosystem || "$GITHUB_REF" == refs/heads/mobile-cortana-wake-candidate ]]; then
+          elif [[ "$GITHUB_REF" == refs/tags/* || "$GITHUB_REF" == refs/heads/mobile-v0.3.10-ecosystem || "$GITHUB_REF" == refs/heads/mobile-cortana-wake-candidate || "$GITHUB_REF" == refs/heads/mobile-core-status-widget-candidate ]]; then
             echo "Persistent signing key required for update-compatible APK" >&2
             exit 1
           else

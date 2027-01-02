@@ -152,7 +152,7 @@
 
       <nav class="hud-tabs" aria-label="Quick controls">
         <button id="btn-chats" class="hud-tab active" type="button">Chat ▾</button>
-        <button id="btn-open-alarms" class="hud-tab" type="button">Schedule</button>
+        <button id="btn-open-alarms" class="hud-tab" type="button">Operations</button>
         <button id="btn-voice-toggle" class="hud-tab toggle-on" type="button" aria-pressed="true">Voice: ON</button>
         <button id="btn-open-update" class="hud-tab" type="button">Update</button>
         <button id="btn-open-prefs" class="hud-tab" type="button">Settings</button>
@@ -213,7 +213,7 @@
   <div id="update-backdrop" class="sheet-backdrop hidden">
     <div class="unsc-frame sheet" role="dialog" aria-modal="true" aria-label="Cortana software updates">
       <div class="sheet-head"><span class="section-tag">UPDATE // STABLE CHANNEL</span><button id="btn-close-update" class="unsc-btn unsc-btn-sm" type="button">Close</button></div>
-      <div class="meta-row"><span>APP VERSION</span><span id="meta-app-version">v0.3.11</span></div>
+      <div class="meta-row"><span>APP VERSION</span><span id="meta-app-version">v0.3.12</span></div>
       <div class="meta-row"><span>UPDATE STATUS</span><span id="meta-update-status">Ready to check</span></div>
       <button id="btn-check-updates" class="unsc-btn unsc-btn-primary btn-block" type="button">Check for updates</button>
     </div>
@@ -291,7 +291,8 @@
         </div>
         <button id="btn-perm-alarm" class="unsc-btn unsc-btn-sm" type="button">Manage</button>
       </div>
-        <div class="perm-row"><div class="perm-label"><span>Full-screen alarms</span><span id="badge-perm-fullscreen" class="perm-badge denied">Denied</span></div><button id="btn-perm-fullscreen" class="unsc-btn unsc-btn-sm" type="button">Manage</button></div>
+        <div class="perm-row"><div class="perm-label"><span>Full-screen alarms</span><span id="badge-perm-fullscreen" class="perm-badge denied">Checking OS</span></div><button id="btn-perm-fullscreen" class="unsc-btn unsc-btn-sm" type="button">Manage</button></div>
+        <p id="fullscreen-permission-hint" class="field-hint">Android controls full-screen alarm access independently of app updates.</p>
         <div class="perm-row"><div class="perm-label"><span>Spotify alarm playback</span><span id="badge-spotify" class="perm-badge denied">Not connected</span></div><button id="btn-spotify-setup" class="unsc-btn unsc-btn-sm" type="button">Connect</button></div>
       </section>
       <section class="prefs-group" aria-labelledby="prefs-heading-appearance">
@@ -302,6 +303,8 @@
         <span>24-hour time format</span>
         <input id="toggle-time-24h" type="checkbox" checked />
       </label>
+        <label class="toggle-row"><span>Transparent Core status widget</span><input id="toggle-core-status-widget" type="checkbox"/></label>
+        <p class="field-hint">Optional text-only widget for supported home/lock-screen hosts. Shows last checked status; tap to refresh. Add via your widget picker.</p>
       </section>
       <section class="prefs-group" aria-labelledby="prefs-heading-updates">
         <h2 id="prefs-heading-updates" class="prefs-group-title">Software updates</h2>
@@ -318,9 +321,9 @@
   <!-- ALARMS // glass dashboard -->
   <div id="alarms-backdrop" class="sheet-backdrop alarm-screen hidden">
     <section class="unsc-frame sheet alarm-sheet" role="dialog" aria-modal="true" aria-label="Cortana Alarms">
-      <div class="sheet-head alarm-title"><button id="btn-close-alarms" class="unsc-btn unsc-btn-sm" type="button" aria-label="Back">‹</button><span class="section-tag">SCHEDULE <small>// UNSC HUB</small></span><span class="alarm-glyph">◷</span></div>
+      <div class="sheet-head alarm-title"><button id="btn-close-alarms" class="unsc-btn unsc-btn-sm" type="button" aria-label="Back">‹</button><span class="section-tag">OPERATIONS <small>// UNSC HUB</small></span><span class="alarm-glyph">◷</span></div>
       <div id="alarms-perm-warn" class="error-banner hidden" role="status">Exact alarm permission is denied.<button id="btn-alarms-open-perm" class="unsc-btn unsc-btn-sm" type="button">Allow</button></div>
-      <div class="section-tag alarm-subtitle">UPCOMING SCHEDULE <span></span></div>
+      <div class="section-tag alarm-subtitle">UPCOMING OPERATIONS <span></span></div>
       <button id="btn-schedule-lists" class="unsc-btn lists-entry" type="button">Lists &amp; checklists <span>›</span></button>
       <div id="alarms-error" class="chats-empty hidden" role="status"></div>
       <div id="alarms-list" class="alarm-list"></div>

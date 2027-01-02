@@ -381,19 +381,21 @@
 
   async function refreshHttpStatus({ silent = true } = {}) {
     if (!pairing || offlineMode) return false;
+    const current = pairing;
     try {
-      const current = pairing;
       const status = await api.fetchStatus(current.url, current.token);
       if (offlineMode || !pairing || current.url !== pairing.url || current.token !== pairing.token) return false;
       httpReachable = true;
       if (document.visibilityState !== "hidden") window.CortanaWidget?.refreshLocationContext?.(false);
       applyStatusTelemetry(status);
+      window.CortanaWidget?.setCoreStatusWidgetSnapshot?.(status.ready===true?"READY":status.ready===false?(["initializing","warming"].includes(status.state)?"INITIALIZING":"NOT READY"):"UNKNOWN");
       if (!ws || ws.readyState !== WebSocket.OPEN) {
         setConn("http", "Connected · HTTP");
         el.telemetry1.textContent = coreStatusLabel();
       }
       return true;
     } catch (err) {
+      if (!offlineMode && pairing && current.url===pairing.url && current.token===pairing.token) window.CortanaWidget?.setCoreStatusWidgetSnapshot?.(/HTTP 40[13]/.test(err.message||"")?"AUTH REQUIRED":/^HTTP /.test(err.message||"")?"UNKNOWN":"OFFLINE");
       httpReachable = false;
       coreReadiness = "unknown";
       renderUnifiedStatus();
@@ -455,6 +457,7 @@
 
   async function enterChat() {
     offlineMode = false;
+    window.CortanaWidget?.setCoreStatusWidgetPaused?.(false);
     syncWidgetPrefs();
     if (!pairing) return switchScreen("pair");
     switchScreen("chat");
@@ -1059,7 +1062,7 @@
   $("btn-initialize-link").addEventListener("click", () => { if($("btn-initialize-link").disabled)return; offlineMode=false; enterChat(); });
   $("btn-offline-console").addEventListener("click", () => {
     if($("btn-offline-console").disabled)return;
-    offlineMode=true; disconnectWs(); httpReachable=false; setConn("offline","Offline");
+    offlineMode=true; window.CortanaWidget?.setCoreStatusWidgetPaused?.(true); disconnectWs(); httpReachable=false; setConn("offline","Offline");
     switchScreen("chat"); el.telemetry1.textContent="Local core ready · Offline console"; el.telemetry2.textContent="No PC requests in this console";
     updateVoiceToggleUI(); v03RefreshUi();
   });
@@ -1087,6 +1090,7 @@
     const tLocalChime = document.getElementById("toggle-local-chime");
     const tLocalSpeech = document.getElementById("toggle-local-speech");
     const tTime24h = document.getElementById("toggle-time-24h");
+    const tCoreStatusWidget = document.getElementById("toggle-core-status-widget");
     const TIME_24H_KEY = "cortana_time_format_24h";
     let use24Hour = localStorage.getItem(TIME_24H_KEY) !== "false";
     const tWake = document.getElementById("toggle-wake-word");
@@ -1145,12 +1149,17 @@
         if (tLocalSpeech) tLocalSpeech.checked = st.localConfirmSpeechEnabled !== false;
         use24Hour = st.timeFormat24h !== false;
         if (tTime24h) tTime24h.checked = use24Hour;
+        if (tCoreStatusWidget) tCoreStatusWidget.checked = Boolean(wb?.isCoreStatusWidgetEnabled?.());
         if (tWake) tWake.checked = !!st.wakeWordEnabled;
         if (tMute) tMute.checked = !!st.muted;
 
         setBadge(badgeAlarm, !!st.exactAlarmAllowed);
         setBadge(badgeDnd, !!st.dndAllowed);
-        setBadge($("badge-perm-fullscreen"), !!st.fullScreenAlarmAllowed);
+        const fullBadge=$("badge-perm-fullscreen"), fullHint=$("fullscreen-permission-hint");
+        setBadge(fullBadge, st.fullScreenAlarmAllowed===true);
+        if(fullBadge) fullBadge.textContent=st.fullScreenAlarmStatus || (st.fullScreenAlarmAllowed===true?"ALLOWED":st.fullScreenAlarmAllowed===false?"OS ACCESS OFF":"UNKNOWN");
+        if(fullHint) fullHint.textContent=st.fullScreenAlarmManaged===false?"Full-screen alerts are available under this Android version.":"Android controls access. If it is off after an update, tap Manage and allow full-screen alarms. Your alarms still ring with a notification if access is off.";
+        if($("btn-perm-fullscreen")) $("btn-perm-fullscreen").disabled=st.fullScreenAlarmManaged===false;
         const bBatt = $("badge-perm-battery");
         if (bBatt) {
           bBatt.textContent = st.batteryOptimizationIgnored ? "Unrestricted" : st.backgroundRestricted ? "Restricted" : "Optimized";
@@ -1587,6 +1596,11 @@
       if (wb && typeof wb.setLocalConfirmSpeechEnabled === "function") wb.setLocalConfirmSpeechEnabled(tLocalSpeech.checked);
       refreshDeviceUi();
     });
+    if (tCoreStatusWidget) {
+      tCoreStatusWidget.disabled = !wb?.setCoreStatusWidgetEnabled;
+      tCoreStatusWidget.checked = Boolean(wb?.isCoreStatusWidgetEnabled?.());
+      tCoreStatusWidget.addEventListener("change", () => {wb?.setCoreStatusWidgetEnabled?.(tCoreStatusWidget.checked); if(tCoreStatusWidget.checked && !offlineMode && pairing) refreshHttpStatus({silent:true});});
+    }
     if (tTime24h) tTime24h.addEventListener("change", () => {
       use24Hour = tTime24h.checked;
       localStorage.setItem(TIME_24H_KEY, String(use24Hour));
