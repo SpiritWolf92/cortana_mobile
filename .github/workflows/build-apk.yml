@@ -1869,6 +1869,7 @@ jobs:
                       }
 
                       final long myTurn = turnSeq.incrementAndGet();
+                      VoiceFeedback.route("capturing", 0);
                       cancelledByUser = false;
                       busy.set(true);
                       recording.set(true);
@@ -1989,11 +1990,13 @@ jobs:
                               }
                               if (isCancelled(myTurn)) return;
                               if (wav == null) {
+                                  VoiceFeedback.route("mic_error", 0);
                                   CortanaVoiceWidget.updateAll(this, "Mic init failed", "RETRY");
                                   CortanaOrbWidget.updateAll(this, R.drawable.orb_error);
                                   return;
                               }
                               if (wav.length == 0) {
+                                  VoiceFeedback.route("no_speech", 0);
                                   CortanaVoiceWidget.updateAll(this, "", "MIC");
                                   CortanaOrbWidget.updateAll(this, R.drawable.orb_idle);
                                   return;
@@ -2212,13 +2215,15 @@ jobs:
                       // even when online. Single execution authority per turn — matched commands NEVER go to server.
                       String fastTranscript = "";
                       {
+                          VoiceFeedback.route("transcribing", 0);
                           long localStartMs = android.os.SystemClock.elapsedRealtime();
                           fastTranscript = offlineStt != null ? offlineStt.transcribeWav(wav) : "";
-                          if (VoiceTranscript.isNoiseOnly(fastTranscript) || isDismissPhrase(fastTranscript) || looksLikeSelfEcho(fastTranscript, lastAssistantReply)) { dismissedThisTurn = true; return null; }
+                          if (VoiceTranscript.isNoiseOnly(fastTranscript) || isDismissPhrase(fastTranscript) || looksLikeSelfEcho(fastTranscript, lastAssistantReply)) { VoiceFeedback.route("filtered", 0); dismissedThisTurn = true; return null; }
                           if (isCancelled(myTurn)) return null;
                           if(!localFastPath){serverReachable=isServerReachableBeforeSend(baseUrl);reachabilityChecked=true;}
                           OfflineCommandParser.ParsedCommand fastCmd = (localFastPath || !serverReachable) ? OfflineCommandParser.parse(fastTranscript, CortanaAlarmStore.is24HourDisplay(this)) : null;
                           if (fastCmd != null) {
+                              VoiceFeedback.route("local_command", 0);
                               if ("reminder.ask_time".equals(fastCmd.action)) {
                                   long elapsedLocal = android.os.SystemClock.elapsedRealtime() - localStartMs;
                                   lastLocalLatencyMs = elapsedLocal;
@@ -2251,8 +2256,15 @@ jobs:
                               confirmLocal(OfflineCommandParser.localResultMessage(fastCmd,status), false);
                               return "Local: " + status;
                           }
-                          if(!reachabilityChecked)serverReachable=isServerReachableBeforeSend(baseUrl);
-                          if (!serverReachable) {
+                          // A raw TCP probe can fail while the configured Core route works (e.g. VPN startup).
+                          // Preserve the existing local-command fallback above; never discard unmatched speech
+                          // solely on a speculative probe. Try the authenticated Core HTTP request once.
+                          if (!reachabilityChecked) {
+                              VoiceFeedback.route("preflight", 0);
+                              serverReachable=isServerReachableBeforeSend(baseUrl);
+                          }
+                          if (!serverReachable && (baseUrl == null || baseUrl.trim().isEmpty() || token == null || token.trim().isEmpty())) {
+                              VoiceFeedback.route("unpaired", 0);
                               offlineActive = true;
                               lastExecutionAuthority = "offline_unavailable";
                               fpPrefs.edit().putString(WidgetBridge.KEY_LAST_AUTHORITY, "offline_unavailable").apply();
@@ -2269,10 +2281,12 @@ jobs:
                       fpPrefs.edit().putString(WidgetBridge.KEY_LAST_AUTHORITY, "server").apply();
                       String cleanBase = DeviceProtocolClient.normalizeBase(baseUrl);
                       if (cleanBase.isEmpty()) {
+                          VoiceFeedback.route("unpaired", 0);
                           recordVoiceDiag("config", 0, "Server URL missing");
                           return "Open app to pair";
                       }
                       if (token == null || token.trim().isEmpty()) {
+                          VoiceFeedback.route("unpaired", 401);
                           recordVoiceDiag("auth", 401, "Missing device token");
                           return "Open app to pair";
                       }
@@ -2293,6 +2307,7 @@ jobs:
                       String turnDeviceId = "";
                       String turnSessionId = "";
                       if (dp.getBoolean(WidgetBridge.KEY_PHONE_ACTIONS, false) && protocolClient != null) {
+                          VoiceFeedback.route("registration", 0);
                           protocolClient.ensureRegistered(baseUrl, token, actionRouter.getCurrentlyPermittedCapabilities());
                           if (protocolClient.isRegistrationValidFor(baseUrl, token)) {
                               turnDeviceId = protocolClient.getDeviceId();
@@ -2302,6 +2317,8 @@ jobs:
                           }
                       }
 
+                      VoiceFeedback.route(useTranscript ? "posting_text" : "posting_wav", 0);
+                      if (isCancelled(myTurn)) { conn.disconnect(); return null; }
                       try (OutputStream out = conn.getOutputStream()) {
                           if (useTranscript) out.write(new JSONObject().put("text", fastTranscript).put("speak", speak).put("source", "mobile").toString().getBytes(StandardCharsets.UTF_8));
                           else out.write(wav);
@@ -2309,6 +2326,7 @@ jobs:
                       }
 
                       int code = conn.getResponseCode();
+                      VoiceFeedback.route(code >= 200 && code < 300 ? "core_accepted" : "core_http_error", code);
                       if (code < 200 || code >= 300) {
                           String st = (code == 401 || code == 403) ? "auth" : "http";
                           recordVoiceDiag(st, code, "HTTP " + code);
@@ -2319,6 +2337,7 @@ jobs:
                                   && baseUrl.equals(dp.getString(WidgetBridge.KEY_URL, ""))
                                   && token.equals(dp.getString(WidgetBridge.KEY_TOKEN, ""))) {
                               boolean refreshed = protocolClient.refreshAfterUnauthorized(baseUrl, token, turnDeviceId, actionRouter.getCurrentlyPermittedCapabilities());
+                              VoiceFeedback.route(refreshed ? "registration_refreshed" : "registration_failed", 401);
                               return refreshed ? "Device link refreshed; tap to retry" : "Auth HTTP 401; re-register device";
                           }
                           return (code == 401 || code == 403) ? "Auth HTTP " + code : "HTTP " + code;
@@ -2443,8 +2462,9 @@ jobs:
                       long elapsedServer = android.os.SystemClock.elapsedRealtime() - serverStartMs;
                       lastServerLatencyMs = elapsedServer;
                       fpPrefs.edit().putLong(WidgetBridge.KEY_LAST_SERVER_MS, elapsedServer).apply();
-                      if (lastError != null) return lastError;
+                      if (lastError != null) { VoiceFeedback.route("core_stream_error", code); return lastError; }
                       if (!sawTurn) {
+                          VoiceFeedback.route("core_empty", code);
                           if (parseSkips > 0) {
                               recordVoiceDiag("parse", 0, "Unrecognized stream format");
                               return "Parse error";
@@ -2452,6 +2472,7 @@ jobs:
                           recordVoiceDiag("stream", 0, "Empty response");
                           return "No speech heard";
                       }
+                      VoiceFeedback.route("core_complete", code);
                       recordVoiceDiag("none", 0, "");
                       return null;
                   }
@@ -2467,6 +2488,7 @@ jobs:
                   }
 
                   private String classifyVoiceError(Exception e) {
+                      VoiceFeedback.route("core_transport_error", 0);
                       String cls = e.getClass().getSimpleName();
                       if (e instanceof java.net.UnknownHostException) {
                           recordVoiceDiag("connect", 0, "DNS lookup failed");

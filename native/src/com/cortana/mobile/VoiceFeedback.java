@@ -4,6 +4,8 @@ package com.cortana.mobile;
 public final class VoiceFeedback {
     private static String state = "idle";
     private static double level = 0;
+    private static String route = "none";
+    private static int httpCode = 0;
     private static long measuredAt = 0;
     private VoiceFeedback() {}
     public static synchronized void state(String mode) {
@@ -24,8 +26,13 @@ public final class VoiceFeedback {
             peak = Math.max(peak, Math.abs((int)(short)((bytes[i] & 255) | (bytes[i+1] << 8))));
         return peak;
     }
+    /** Code-only route stages; no URL, tokens, speech or user data. */
+    public static synchronized void route(String stage, int code) {
+        route = stage.replaceAll("[^a-z_]", "");
+        httpCode = code;
+    }
     public static synchronized String json() {
         double fresh = measuredAt != 0 && System.nanoTime() - measuredAt < 250000000L ? level : 0;
-        return "{\"state\":\"" + state + "\",\"level\":" + fresh + "}";
+        return "{\"state\":\"" + state + "\",\"level\":" + fresh + ",\"route\":\"" + route + "\",\"httpCode\":" + httpCode + "}";
     }
 }

@@ -212,7 +212,12 @@
   function refreshVoiceFeedback() {
     if (document.hidden) return;
     const previous = nativeFeedback.state;
-    try { nativeFeedback = window.CortanaVoiceFeedback.normalize(JSON.parse(window.CortanaWidget?.getVoiceFeedbackJson?.() || "{}")); }
+    try {
+      const snapshot=JSON.parse(window.CortanaWidget?.getVoiceFeedbackJson?.() || "{}");
+      nativeFeedback = window.CortanaVoiceFeedback.normalize(snapshot);
+      const routeEl=$("meta-native-voice-route");
+      if(routeEl) routeEl.textContent=String(snapshot.route||"none").replace(/_/g," ")+(snapshot.httpCode?" · HTTP "+snapshot.httpCode:"");
+    }
     catch (_) { nativeFeedback = {state:"idle",level:0}; }
     if (previous !== nativeFeedback.state) renderUnifiedStatus();
     const webLevel = turnState === "listening" ? (activeRecorder?.getLevel?.() || 0)
