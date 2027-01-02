@@ -40,8 +40,8 @@ def test_wake_word_crash_fixes():
 
 
 def test_ui_split_and_version():
-    assert re.search(r'const APP_VERSION = "0\.3\.[2-9]";', UPD)
-    assert re.search(r"v0\.3\.[2-9]", HTML)
+    assert re.search(r'const APP_VERSION = "0\.3\.(?:[2-9]|[1-9]\d+)";', UPD)
+    assert re.search(r"v0\.3\.(?:[2-9]|[1-9]\d+)", HTML)
     assert 'id="prefs-backdrop"' in HTML
     assert 'id="alarms-backdrop"' in HTML
     assert 'id="alarm-add-form"' in HTML
