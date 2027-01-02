@@ -2,7 +2,7 @@ name: Build Cortana Show APK
 
 on:
   push:
-    branches: ["cortana-show", "show-ota-candidate", "show-v0.3.12-candidate", "show-local-utility-candidate"]
+    branches: ["cortana-show", "show-ota-candidate", "show-v0.3.12-candidate", "show-local-utility-candidate", "show-cortana-wake-candidate"]
     tags: ["show-v*"]
   workflow_dispatch:
 
@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   build-android-apk:
-    if: github.ref == 'refs/heads/cortana-show' || github.ref == 'refs/heads/show-ota-candidate' || github.ref == 'refs/heads/show-v0.3.12-candidate' || github.ref == 'refs/heads/show-local-utility-candidate' || startsWith(github.ref, 'refs/tags/show-v')
+    if: github.ref == 'refs/heads/cortana-show' || github.ref == 'refs/heads/show-ota-candidate' || github.ref == 'refs/heads/show-v0.3.12-candidate' || github.ref == 'refs/heads/show-local-utility-candidate' || github.ref == 'refs/heads/show-cortana-wake-candidate' || startsWith(github.ref, 'refs/tags/show-v')
     runs-on: ubuntu-latest
 
     steps:
@@ -45,6 +45,7 @@ jobs:
           python3 tests/test_v037.py
           python3 tests/test_schedule_v038.py
           python3 tests/test_local_device_utility.py
+          python3 tests/test_wake_keyword.py
           python3 tests/test_native_reliability_v038.py
           node tests/test_terminal_v038.cjs
           node tests/test_terminal_layout.cjs
@@ -82,7 +83,7 @@ jobs:
           gradle.write_text(s)
           PY
 
-      - name: Bundle Sherpa-ONNX Android AAR and English KWS model ("Hey Cortana")
+      - name: Bundle Sherpa-ONNX Android AAR and English KWS model ("Cortana" and "Hey Cortana")
         run: |
           set -e
           mkdir -p android/app/libs android/app/src/main/assets/kws
@@ -103,19 +104,25 @@ jobs:
           import sys, sentencepiece as spm
           sp = spm.SentencePieceProcessor()
           sp.load(sys.argv[1])
-          pieces = sp.encode_as_pieces("HEY CORTANA")
-          if not pieces:
-              raise SystemExit("Empty BPE pieces for HEY CORTANA")
           with open("android/app/src/main/assets/kws/tokens.txt", encoding="utf-8") as f:
               known = {line.rsplit(maxsplit=1)[0] for line in f if line.strip()}
-          unknown = [piece for piece in pieces if piece not in known or piece == "<unk>"]
-          if unknown:
-              raise SystemExit(f"Invalid KWS tokens: {unknown!r}")
-          line = " ".join(pieces) + " @HEY_CORTANA\n"
+          lines = []
+          for phrase, label, expected in (
+              ("CORTANA", "@CORTANA", ["▁C", "OR", "T", "AN", "A"]),
+              ("HEY CORTANA", "@HEY_CORTANA", ["▁HE", "Y", "▁C", "OR", "T", "AN", "A"]),
+          ):
+              pieces = sp.encode_as_pieces(phrase)
+              if not pieces or pieces != expected:
+                  raise SystemExit(f"Unexpected pinned BPE segmentation for {phrase}: {pieces!r}")
+              unknown = [piece for piece in pieces if piece not in known or piece == "<unk>"]
+              if unknown:
+                  raise SystemExit(f"Invalid KWS tokens: {unknown!r}")
+              lines.append(" ".join(pieces) + " " + label)
           with open("android/app/src/main/assets/kws/keywords.txt", "w", encoding="utf-8") as f:
-              f.write(line)
-          print("Generated keywords.txt:", line.strip())
+              f.write("\n".join(lines) + "\n")
+          print("Generated keywords.txt:", lines)
           PYEOF
+          CORTANA_KWS_ASSETS=android/app/src/main/assets/kws python3 tests/test_wake_keyword.py
           curl -fsSL --retry 3 -o android/app/libs/spotify-app-remote.aar https://github.com/spotify/android-sdk/releases/download/v0.8.0-appremote_v2.1.0-auth/spotify-app-remote-release-0.8.0.aar
           echo "b5a6dd880eaf01f63a871cba9ef7af77c341f8a94ffc8fdf2e9021f9a9d4c198  android/app/libs/spotify-app-remote.aar" | sha256sum -c -
           python3 - << 'PYEOF'
@@ -1651,6 +1658,8 @@ jobs:
                   private static final int SAMPLE_RATE = 16000;
                   private static final int MAX_RECORD_MS = 20000;
 
+                  private static volatile boolean instanceAlive;
+                  public static boolean hasLiveInstance() { return instanceAlive; }
                   private final AtomicBoolean recording = new AtomicBoolean(false);
                   private final AtomicBoolean busy = new AtomicBoolean(false);
                   private final AtomicLong turnSeq = new AtomicLong(0);
@@ -1661,7 +1670,8 @@ jobs:
                   private volatile String animLabel = "MIC";
                   private volatile AudioTrack activeTrack;
                   private volatile HttpURLConnection activeConn;
-                  private WakeWordDetector wakeWord;
+                  private volatile WakeWordDetector wakeWord;
+                  private volatile boolean webWakePaused;
                   private DeviceProtocolClient protocolClient;
                   private ActionRouter actionRouter;
                   private OfflineSttEngine offlineStt;
@@ -1696,6 +1706,7 @@ jobs:
                   @Override
                   public void onCreate() {
                       super.onCreate();
+                      instanceAlive=true;
                       recordLastProcessExitReason();
                       protocolClient = new DeviceProtocolClient(this);
                       actionRouter = new ActionRouter(this, protocolClient);
@@ -1705,6 +1716,7 @@ jobs:
 
                   @Override
                   public void onDestroy() {
+                      instanceAlive=false;
                       VoiceFeedback.state("idle");
                       if (wakeWord != null) {
                           wakeWord.release();
@@ -1736,7 +1748,7 @@ jobs:
                           wakeWord = new WakeWordDetector(this, new WakeWordDetector.Callback() {
                               @Override
                               public void onWakeWordDetected(String phrase) {
-                                  if (busy.get() || recording.get()) return;
+                                  if (webWakePaused || busy.get() || recording.get()) return;
                                   SharedPreferences sp = getSharedPreferences(WidgetBridge.PREFS_NAME, MODE_PRIVATE);
                                   if (sp.getBoolean(WidgetBridge.KEY_MUTED, false)) return;
                                   handleToggle();
@@ -1754,6 +1766,8 @@ jobs:
                           });
                       }
                       wakeWord.setMuted(p.getBoolean(WidgetBridge.KEY_MUTED, false));
+                      // PTT/playback may begin while a foreground launch restores the KWS model.
+                      wakeWord.setPausedForTurn(webWakePaused || busy.get() || recording.get());
                       boolean started = wakeWord.start();
                       if (!started) {
                           String st = wakeWord.getStatus();
@@ -1778,9 +1792,9 @@ jobs:
                           ensureChannel();
                           try {
                               if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                                  startForeground(NOTIF_ID, buildNotification("Listening for Hey Cortana"), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
+                                  startForeground(NOTIF_ID, buildNotification("Listening for Cortana"), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
                               } else {
-                                  startForeground(NOTIF_ID, buildNotification("Listening for Hey Cortana"));
+                                  startForeground(NOTIF_ID, buildNotification("Listening for Cortana"));
                               }
                           } catch (Throwable t) {
                               persistWakeStatus("error", t.getClass().getSimpleName() + (t.getMessage() != null ? ": " + t.getMessage() : ""), true);
@@ -1806,7 +1820,8 @@ jobs:
                           return START_NOT_STICKY;
                       }
                       if (ACTION_WAKE_PAUSE.equals(act)) {
-                          if(wakeWord!=null&&!busy.get()&&!recording.get())wakeWord.setPausedForTurn(intent.getBooleanExtra("paused",false));
+                          webWakePaused=intent.getBooleanExtra("paused",false);
+                          if(wakeWord!=null&&!busy.get()&&!recording.get())wakeWord.setPausedForTurn(webWakePaused);
                           return START_STICKY;
                       }
                       if (ACTION_SET_MUTE.equals(act)) {
@@ -2711,14 +2726,14 @@ jobs:
                       if (p.getBoolean(WidgetBridge.KEY_WAKE_WORD, false)) {
                           if (wakeWord != null) {
                               wakeWord.suppressAfterPlayback();
-                              wakeWord.setPausedForTurn(false);
+                              wakeWord.setPausedForTurn(webWakePaused);
                               if (!wakeWord.isRunning()) {
                                   new Thread(this::ensureWakeWordStarted, "CortanaWakeResume").start();
                               }
                           } else {
                               new Thread(this::ensureWakeWordStarted, "CortanaWakeResume").start();
                           }
-                          updateNotification("Listening for Hey Cortana");
+                          updateNotification("Listening for Cortana");
                           return;
                       }
                       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
@@ -2961,9 +2976,28 @@ jobs:
                       }
                   }
 
+                  private boolean wakeRestoreAttempted=false;
+
+                  private void restoreWakeOnForeground() {
+                      android.content.SharedPreferences p=getSharedPreferences(WidgetBridge.PREFS_NAME,MODE_PRIVATE);
+                      if(wakeRestoreAttempted || CortanaVoiceService.hasLiveInstance()
+                          || !p.getBoolean(WidgetBridge.KEY_WAKE_WORD,false)
+                          || ContextCompat.checkSelfPermission(this,Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED) return;
+                      wakeRestoreAttempted=true;
+                      Intent i=new Intent(this,CortanaVoiceService.class).setAction(CortanaVoiceService.ACTION_WAKE_ENABLE);
+                      try {
+                          if(android.os.Build.VERSION.SDK_INT>=android.os.Build.VERSION_CODES.O) startForegroundService(i);
+                          else startService(i);
+                      } catch (Throwable e) {
+                          p.edit().putString(WidgetBridge.KEY_WAKE_WORD_STATUS,"error")
+                              .putString(WidgetBridge.KEY_WAKE_WORD_ERROR,"Could not restore wake service: "+e.getClass().getSimpleName()).apply();
+                      }
+                  }
+
                   @Override
                   public void onResume() {
                       super.onResume();
+                      restoreWakeOnForeground();
                       enableImmersiveMode();
                   }
 

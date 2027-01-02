@@ -8,6 +8,7 @@ H=(ROOT/'www/index.html').read_text()
 S=(J/'CortanaAlarmStore.java').read_text()
 class TestV033(unittest.TestCase):
  def test_kws_tokens_and_native_pin(self):
+  self.assertIn('@CORTANA',W)
   self.assertIn('@HEY_CORTANA',W)
   self.assertNotIn('@HEY CORTANA',W)
   self.assertIn('piece not in known',W)

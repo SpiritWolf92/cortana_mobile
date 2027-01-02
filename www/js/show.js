@@ -1,7 +1,7 @@
 // Cortana Show standalone helpers (ported onto Mobile v0.3.9 / 231b856):
 //  1) Explicit camera capture with live CAMERA LIVE indicator and JPEG compression (<= 4 MB).
 //  2) Burn-in-safe UNSC Standby / Clock screen saver (100% offline) with adjustable
-//     timeout, 12/24h format, adjustable brightness, tap / "Hey Cortana" wake, and alarm interrupt.
+//     timeout, 12/24h format, adjustable brightness, tap / "Cortana" wake, and alarm interrupt.
 // No raw image bytes or base64 strings are ever logged or persisted to localStorage.
 (function () {
   const MAX_IMAGE_DIM = 1280;

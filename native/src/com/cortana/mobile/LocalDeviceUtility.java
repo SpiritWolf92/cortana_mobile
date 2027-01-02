@@ -17,6 +17,14 @@ public final class LocalDeviceUtility {
     private static String reply(OfflineCommandParser.ParsedCommand cmd,String status,String text) {
         cmd.executionReply=text; return status;
     }
+    private static String numberWord(int n) {
+        String[] small={"zero","one","two","three","four","five","six","seven","eight","nine","ten","eleven","twelve","thirteen","fourteen","fifteen","sixteen","seventeen","eighteen","nineteen"};
+        String[] tens={"","","twenty","thirty","forty","fifty"};
+        return n<20?small[n]:tens[n/10]+(n%10==0?"":" "+small[n%10]);
+    }
+    private static String twoDigitWords(int n) {
+        return n<10?"zero "+numberWord(n):numberWord(n);
+    }
     public static String execute(OfflineCommandParser.ParsedCommand cmd,Port p) {
         if(!handles(cmd.action))return null;
         try {
@@ -28,10 +36,12 @@ public final class LocalDeviceUtility {
                 String text="military".equals(f)?String.format(Locale.US,"It's %02d%02d hours, local time.",h,m)
                     :"utc".equals(f)?String.format(Locale.US,"It's %02d:%02d UTC.",h,m)
                     :"It's "+OfflineCommandParser.formatClock(h,m,"24".equals(f))+".";
-                if("military".equals(f)||"utc".equals(f)) {
-                    String hours=h<10?"zero "+h:String.valueOf(h);
-                    String minutes=m<10?"zero "+m:String.valueOf(m);
-                    cmd.executionSpeech="It's "+hours+" "+minutes+("utc".equals(f)?" U T C.":" hours, local time.");
+                if("12".equals(f)) {
+                    int hour=h%12==0?12:h%12;
+                    cmd.executionSpeech="It's "+numberWord(hour)+(m==0?"":" "+twoDigitWords(m))+(h<12?" A M.":" P M.");
+                } else {
+                    cmd.executionSpeech="It's "+twoDigitWords(h)+" "+(m==0?"hundred":twoDigitWords(m))
+                        +("utc".equals(f)?" U T C.":"military".equals(f)?" hours, local time.":".");
                 }
                 return reply(cmd,"succeeded",text);
             }

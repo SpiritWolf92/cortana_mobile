@@ -18,7 +18,7 @@ import com.k2fsa.sherpa.onnx.OnlineTransducerModelConfig;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Real on-device "Hey Cortana" keyword spotter powered by Sherpa-ONNX KWS
+ * Real on-device "Cortana" keyword spotter (legacy "Hey Cortana" also supported) powered by Sherpa-ONNX KWS
  * (streaming GigaSpeech zipformer int8 ONNX model bundled in assets/kws/).
  * Zero cloud microphone streaming, zero placeholder RMS detector.
  */
@@ -162,23 +162,9 @@ public class WakeWordDetector {
     }
 
     private void validateKeywordAssets() throws java.io.IOException {
-        java.util.Set<String> known = new java.util.HashSet<>();
-        try (java.io.BufferedReader r = new java.io.BufferedReader(new java.io.InputStreamReader(
-                context.getAssets().open(MODEL_DIR + "/tokens.txt"), java.nio.charset.StandardCharsets.UTF_8))) {
-            String line;
-            while ((line=r.readLine())!=null) {
-                String[] pair=line.trim().split("\\s+");
-                if(pair.length==2) known.add(pair[0]);
-            }
-        }
-        try (java.io.BufferedReader r = new java.io.BufferedReader(new java.io.InputStreamReader(
-                context.getAssets().open(MODEL_DIR + "/keywords.txt"), java.nio.charset.StandardCharsets.UTF_8))) {
-            String line=r.readLine();
-            if(line==null || r.readLine()!=null) throw new java.io.IOException("Invalid keyword count");
-            String[] pieces=line.trim().split("\\s+");
-            if(pieces.length<2 || !"@HEY_CORTANA".equals(pieces[pieces.length-1])) throw new java.io.IOException("Invalid keyword label");
-            for(int i=0;i<pieces.length-1;i++) if(!known.contains(pieces[i]) || "<unk>".equals(pieces[i]))
-                throw new java.io.IOException("Invalid keyword token");
+        try (java.io.InputStream tokens=context.getAssets().open(MODEL_DIR+"/tokens.txt");
+             java.io.InputStream keywords=context.getAssets().open(MODEL_DIR+"/keywords.txt")) {
+            WakeKeywordPolicy.validateAssets(tokens,keywords);
         }
     }
 
@@ -279,7 +265,7 @@ public class WakeWordDetector {
                     String hit = spotter.getResult(stream).getKeyword();
                     if (hit != null && !hit.trim().isEmpty()) {
                         spotter.reset(stream);
-                        if (!muted.get() && !paused.get() && System.currentTimeMillis() >= suppressUntilMs) {
+                        if (WakeKeywordPolicy.accepts(hit) && running.get() && !muted.get() && !paused.get() && System.currentTimeMillis() >= suppressUntilMs) {
                             paused.set(true);
                             // Release wake microphone BEFORE the command recorder starts.
                             if(recorder!=null){try{recorder.stop();}catch(Exception ignored){}try{recorder.release();}catch(Exception ignored){}recorder=null;activeRecorder=null;}

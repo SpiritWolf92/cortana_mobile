@@ -20,8 +20,8 @@ class Utility(unittest.TestCase):
   tests="""public class Check {
    static int score=0;
    static class Port implements LocalDeviceUtility.Port {
-    int n=5; boolean muted=false,fixed=false,fail=false,denied=false;
-    public long nowMs(){return java.time.Instant.parse("2027-01-02T18:05:00Z").toEpochMilli();}
+    int n=5; boolean muted=false,fixed=false,fail=false,denied=false; String when="2027-01-02T18:05:00Z";
+    public long nowMs(){return java.time.Instant.parse(when).toEpochMilli();}
     public java.util.TimeZone localZone(){return java.util.TimeZone.getTimeZone("America/New_York");}
     public int max(){return 15;} public int current(){return muted?0:n;}
     public boolean muted(){return muted;} public boolean fixed(){return fixed;}
@@ -42,7 +42,19 @@ class Utility(unittest.TestCase):
     check(run("What's the military time?",false,p,"succeeded").contains("1305 hours"),"military HHmm, local");
     check(run("What time is it in UTC?",true,p,"succeeded").contains("18:05 UTC"),"UTC explicit, not local");
     var mil=OfflineCommandParser.parse("military time",false);LocalDeviceUtility.execute(mil,p);
-    check(OfflineCommandParser.localSpeechMessage(mil,"succeeded").equals("It's 13 zero 5 hours, local time."),"military speech has distinct hour/minute");
+    check(OfflineCommandParser.localSpeechMessage(mil,"succeeded").equals("It's thirteen zero five hours, local time."),"military speech has distinct hour/minute");
+    p.when="2027-01-02T07:19:00Z"; var c=OfflineCommandParser.parse("what time is it",true);LocalDeviceUtility.execute(c,p);
+    check(OfflineCommandParser.localSpeechMessage(c,"succeeded").equals("It's zero two nineteen."),"ordinary 24h speech zero two nineteen");
+    p.when="2027-01-02T05:00:00Z"; c=OfflineCommandParser.parse("military time",false);LocalDeviceUtility.execute(c,p);
+    check(OfflineCommandParser.localSpeechMessage(c,"succeeded").equals("It's zero zero hundred hours, local time."),"military midnight words");
+    p.when="2027-01-02T14:05:00Z"; c=OfflineCommandParser.parse("military time",false);LocalDeviceUtility.execute(c,p);
+    check(OfflineCommandParser.localSpeechMessage(c,"succeeded").equals("It's zero nine zero five hours, local time."),"military leading zero words");
+    p.when="2027-01-02T20:00:00Z"; c=OfflineCommandParser.parse("military time",false);LocalDeviceUtility.execute(c,p);
+    check(OfflineCommandParser.localSpeechMessage(c,"succeeded").equals("It's fifteen hundred hours, local time."),"military fifteen hundred");
+    p.when="2027-01-02T02:19:00Z"; c=OfflineCommandParser.parse("what time is it in UTC",true);LocalDeviceUtility.execute(c,p);
+    check(OfflineCommandParser.localSpeechMessage(c,"succeeded").equals("It's zero two nineteen U T C."),"UTC explicit spoken acronym");
+    p.when="2027-01-02T07:19:00Z";c=OfflineCommandParser.parse("what time is it",false);LocalDeviceUtility.execute(c,p);
+    check(OfflineCommandParser.localSpeechMessage(c,"succeeded").equals("It's two nineteen A M."),"ordinary 12h spoken words");
     check(OfflineCommandParser.parse("what time is it in Tokyo")==null,"foreign timezone not intercepted");
     check(run("turn the volume up",true,p,"succeeded").contains("40 percent"),"one hardware media step up");
     check(run("volume down",true,p,"succeeded").contains("33 percent"),"one hardware media step down");
@@ -59,7 +71,7 @@ class Utility(unittest.TestCase):
     check(OfflineCommandParser.parse("mute microphone")==null,"does not change microphone");
     check(OfflineCommandParser.parse("turn volume up and then set an alarm")==null,"multiple actions not hijacked");
     check(OfflineCommandParser.parse("set alarm for 13:10").action.equals("alarm.set"),"unmodified alarm path");
-    System.out.println("UTILITY PASS "+score+"/21");
+    System.out.println("UTILITY PASS "+score+"/27");
    }
   }"""
   with tempfile.TemporaryDirectory() as d:
