@@ -2,7 +2,7 @@ name: Build Cortana Show APK
 
 on:
   push:
-    branches: ["cortana-show", "show-ota-candidate", "show-v0.3.12-candidate", "show-local-utility-candidate", "show-ota-v0.3.13-approved"]
+    branches: ["cortana-show", "show-ota-candidate", "show-v0.3.12-candidate", "show-local-utility-candidate"]
     tags: ["show-v*"]
   workflow_dispatch:
 
@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   build-android-apk:
-    if: github.ref == 'refs/heads/cortana-show' || github.ref == 'refs/heads/show-ota-candidate' || github.ref == 'refs/heads/show-v0.3.12-candidate' || github.ref == 'refs/heads/show-local-utility-candidate' || github.ref == 'refs/heads/show-ota-v0.3.13-approved' || startsWith(github.ref, 'refs/tags/show-v')
+    if: github.ref == 'refs/heads/cortana-show' || github.ref == 'refs/heads/show-ota-candidate' || github.ref == 'refs/heads/show-v0.3.12-candidate' || github.ref == 'refs/heads/show-local-utility-candidate' || startsWith(github.ref, 'refs/tags/show-v')
     runs-on: ubuntu-latest
 
     steps:
@@ -3143,37 +3143,3 @@ jobs:
           test -f release/Cortana-Show.apk
           sha256sum release/Cortana-Show.apk > release/Cortana-Show.apk.sha256
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --latest=false --title "Cortana Show ${VERSION}" --generate-notes release/Cortana-Show.apk release/Cortana-Show.apk.sha256
-
-  # Explicitly approved one-time release. Ordinary Show publication remains tag-only.
-  publish-approved-show-ota:
-    needs: build-android-apk
-    if: github.ref == 'refs/heads/show-ota-v0.3.13-approved'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: Cortana-Show-release-signed.apk
-          path: release
-      - name: Publish approved isolated Show v0.3.13 OTA
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          TAG=show-v0.3.13
-          test "$GITHUB_REF" = refs/heads/show-ota-v0.3.13-approved
-          test "$(node -p "require('./package.json').version")" = 0.3.13
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/show-ota-v0.3.13-approved" --jq .object.sha)" = "$GITHUB_SHA"
-          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" --jq '.parents | map(.sha) | join(",")')" = 0a1c0da7ef9b1c252e1cabf31dadd10fc7e458db
-          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/show-v0.3.12" --jq '.tag_name + ":" + (.prerelease|tostring)')" = show-v0.3.12:true
-          test -f release/Cortana-Show.apk
-          sha256sum release/Cortana-Show.apk > release/Cortana-Show.apk.sha256
-          # Atomic tag creation; existing tag or release is never overwritten.
-          gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$GITHUB_SHA" --jq .object.sha | grep -Fx "$GITHUB_SHA"
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --latest=false --title "Cortana Show v0.3.13" --notes "Local device time (local, military, UTC) and media volume commands work offline. Shared ecosystem features require a compatible Cortana Core. Independent Show package, signer and OTA channel retained." release/Cortana-Show.apk release/Cortana-Show.apk.sha256
-          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq '.tag_name + ":" + (.prerelease|tostring) + ":" + (.draft|tostring)')" = show-v0.3.13:true:false
-          LOCAL_SHA=$(sha256sum release/Cortana-Show.apk | cut -d' ' -f1)
-          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq '.assets[] | select(.name=="Cortana-Show.apk") | .digest' | grep -Fx "sha256:$LOCAL_SHA"
