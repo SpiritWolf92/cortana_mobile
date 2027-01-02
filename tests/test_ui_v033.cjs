@@ -29,7 +29,7 @@ const wait=()=>new Promise(r=>setTimeout(r,10));
    cancelAlarm:()=>{}
  };
  w.CortanaWav={startRecording:async()=>({stop:async()=>new w.Blob(["wav"],{type:"audio/wav"})})};
- w.eval(terminal);w.eval(code);await wait();
+ w.eval(terminal);w.eval(fs.readFileSync(path.join(root,"www/js/voice-feedback.js"),"utf8"));w.eval(code);await wait();
  assert($("screen-landing").classList.contains("active"));
  assert.equal($("landing-core").textContent,"READY");
  assert(!$("btn-offline-console").disabled);
