@@ -961,7 +961,7 @@ jobs:
                   public void setLocationOptIn(boolean enabled, String sessionId) {
                       MobileLocationContext.setConsent(context, enabled);
                       MainActivity a = activity.get();
-                      if (enabled && a != null && !MobileLocationContext.permitted(context)) {
+                      if (enabled && a != null && !MobileLocationContext.manual(context) && !MobileLocationContext.permitted(context)) {
                           a.runOnUiThread(() -> androidx.core.app.ActivityCompat.requestPermissions(a,
                               new String[]{android.Manifest.permission.ACCESS_COARSE_LOCATION}, 1004));
                       }
@@ -969,6 +969,16 @@ jobs:
 
                   @JavascriptInterface
                   public void refreshLocationContext(boolean force) { MobileLocationContext.refresh(context, force); }
+
+                  @JavascriptInterface
+                  public boolean setLocationMode(String mode,String city,String region) {
+                      boolean ok=MobileLocationContext.setMode(context,mode,city,region);
+                      MainActivity a=activity.get();
+                      if(ok&&a!=null&&!MobileLocationContext.manual(context)&&!MobileLocationContext.permitted(context)
+                              &&context.getSharedPreferences(PREFS_NAME,Context.MODE_PRIVATE).getBoolean(KEY_LOCATION_OPT_IN,false))
+                          a.runOnUiThread(()->androidx.core.app.ActivityCompat.requestPermissions(a,new String[]{android.Manifest.permission.ACCESS_COARSE_LOCATION},1004));
+                      return ok;
+                  }
 
                   @JavascriptInterface
                   public void registerDeviceAsync() {
@@ -993,6 +1003,9 @@ jobs:
                           out.put("phoneActionsEnabled", p.getBoolean(KEY_PHONE_ACTIONS, false));
                           out.put("locationOptIn", p.getBoolean(KEY_LOCATION_OPT_IN, false));
                           out.put("locationStatus", MobileLocationContext.getStatus(context));
+                          out.put("locationMode", MobileLocationContext.mode(context));
+                          out.put("manualCity", MobileLocationContext.city(context));
+                          out.put("manualRegion", MobileLocationContext.region(context));
                           out.put("wakeWordEnabled", p.getBoolean(KEY_WAKE_WORD, false));
                           out.put("muted", p.getBoolean(KEY_MUTED, false));
                           out.put("localFastPathEnabled", p.getBoolean(KEY_LOCAL_FAST_PATH, true));
@@ -1001,6 +1014,8 @@ jobs:
                           out.put("lastLocalLatencyMs", p.getLong(KEY_LAST_LOCAL_MS, -1L));
                           out.put("lastServerLatencyMs", p.getLong(KEY_LAST_SERVER_MS, -1L));
                           out.put("lastExecutionAuthority", p.getString(KEY_LAST_AUTHORITY, "none"));
+                          DeviceCommandLog.flushAsync(context);
+                          out.put("commandLogPending",DeviceCommandLog.pending(context));
                           out.put("lastVoiceErrorStage", p.getString(KEY_LAST_VOICE_ERR_STAGE, "none"));
                           out.put("lastVoiceErrorCode", p.getInt(KEY_LAST_VOICE_ERR_CODE, 0));
                           out.put("lastVoiceErrorDetail", p.getString(KEY_LAST_VOICE_ERR_DETAIL, ""));
@@ -1185,7 +1200,9 @@ jobs:
                               out.put("matched", false);
                               return out.toString();
                           }
-                          return executeLocalParsedCommand(cmd, startMs).toString();
+                          org.json.JSONObject res = executeLocalParsedCommand(cmd, startMs);
+                          DeviceCommandLog.record(context,text,res.optString("action"),res.optString("status"),res.optString("reply"));
+                          return res.toString();
                       } catch (Exception e) {
                           try { out.put("matched", false); } catch (Exception ignored) {}
                           return out.toString();
@@ -1222,6 +1239,7 @@ jobs:
                               return out.toString();
                           }
                           org.json.JSONObject res = executeLocalParsedCommand(cmd, startMs);
+                          DeviceCommandLog.record(context,transcript,res.optString("action"),res.optString("status"),res.optString("reply"));
                           res.put("transcript", transcript);
                           return res.toString();
                       } catch (Throwable t) {
@@ -2163,6 +2181,7 @@ jobs:
                               return "Permission denied";
                           }
                           String status = executeOfflineViaRouter(cmd);
+                      DeviceCommandLog.record(this,transcript,cmd.action,status,OfflineCommandParser.localResultMessage(cmd,status));
                           if ("succeeded".equals(status)||"already_skipped".equals(status)||"clarify".equals(status)) {
                               confirmLocal(OfflineCommandParser.localResultMessage(cmd,status), true);
                               localCommandCompletedThisTurn = true;
@@ -2232,12 +2251,14 @@ jobs:
                                       .putLong(WidgetBridge.KEY_LAST_LOCAL_MS, elapsedLocal)
                                       .putString(WidgetBridge.KEY_LAST_AUTHORITY, "local")
                                       .apply();
+                                  DeviceCommandLog.record(this,fastTranscript,fastCmd.action,"clarify",fastCmd.confirmationText);
                                   confirmLocal(fastCmd.confirmationText, true);
                                   localCommandCompletedThisTurn = true;
                                   dismissedThisTurn = true;
                                   return null;
                               }
                               String status = executeOfflineViaRouter(fastCmd);
+                              DeviceCommandLog.record(this,fastTranscript,fastCmd.action,status,OfflineCommandParser.localResultMessage(fastCmd,status));
                               long elapsedLocal = android.os.SystemClock.elapsedRealtime() - localStartMs;
                               lastLocalLatencyMs = elapsedLocal;
                               lastExecutionAuthority = "local";

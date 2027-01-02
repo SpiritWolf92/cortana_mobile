@@ -993,3 +993,4 @@ html, body {
 .orb-ring[data-state="listening"], .orb-ring[data-state="speaking"] {
   filter: brightness(calc(1 + var(--voice-level, 0) * .5));
 }
+.orb-ring[data-state="warming"] {border-color:#e3ad52!important;box-shadow:none!important;} .orb-ring[data-state="warming"] .orb-core{background:#e3ad52!important;box-shadow:none!important;} .conn-dot[data-conn="warming"]{background:#e3ad52;box-shadow:none;}

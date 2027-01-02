@@ -183,6 +183,7 @@
         <textarea id="chat-input" class="unsc-textarea" rows="2" placeholder="Message Cortana…" enterkeyhint="send"></textarea>
 
         <div class="btn-row">
+
           <button id="btn-send" class="unsc-btn unsc-btn-primary" type="button">Send</button>
           <button id="btn-camera" class="unsc-btn" type="button">Camera</button>
           <button id="btn-mic" class="unsc-btn" type="button">Push to talk</button>
@@ -241,6 +242,13 @@
         <input id="toggle-location-opt-in" type="checkbox" />
       </label>
       <div class="meta-row"><span>LOCATION CONTEXT</span><span id="meta-location-status">Off</span></div>
+      <label class="field-label" for="location-mode-select">LOCATION MODE</label>
+      <select id="location-mode-select" class="unsc-input"><option value="auto">Automatic (city/state only)</option><option value="manual">Manual (stationary device)</option></select>
+      <div id="manual-location-fields">
+        <label class="field-label" for="manual-city">CITY</label><input id="manual-city" class="unsc-input" maxlength="100" autocomplete="off" placeholder="Richmond" />
+        <label class="field-label" for="manual-region">STATE (US ABBREVIATION)</label><input id="manual-region" class="unsc-input" maxlength="2" autocomplete="off" placeholder="VA" />
+      </div><button id="btn-save-location-mode" class="unsc-btn btn-block" type="button">Save location mode</button>
+      <p class="field-label">Location sharing stays opt-in. Manual location does not request GPS access.</p>
       <label class="toggle-row">
         <span>Local fast path (on-device commands)</span>
         <input id="toggle-local-fast-path" type="checkbox" checked />
@@ -372,6 +380,8 @@
       <div class="modal-body">
         <button id="btn-new-chat" class="unsc-btn unsc-btn-primary btn-block" type="button" style="margin-bottom:10px;">+ New Conversation</button>
         <div id="chats-error" class="chats-empty hidden" role="status"></div>
+        <button id="btn-device-commands" class="unsc-btn btn-block" type="button">Device Commands / Conversations</button>
+        <div id="device-commands-panel" class="hidden"><p id="device-commands-note" role="status"></p><button id="btn-device-commands-refresh" class="unsc-btn" type="button">Refresh</button><div id="device-commands-list" class="chats-list"></div></div>
         <div id="chats-list" class="chats-list"></div>
       </div>
     </div>
@@ -381,8 +391,13 @@
     <section class="unsc-frame sheet alarm-sheet lists-sheet" role="dialog" aria-modal="true" aria-label="UNSC Lists">
       <div class="sheet-head alarm-title"><button id="btn-close-lists" class="unsc-btn unsc-btn-sm" type="button" aria-label="Back">&lt;</button><span class="section-tag">LISTS <small>// UNSC HUB</small></span><span class="lists-icon" aria-hidden="true">☑</span></div>
       <div class="lists-body">
-        <div class="lists-local-label"><span class="lists-local-dot"></span> DEVICE STORAGE // AVAILABLE OFFLINE</div>
-        <div id="lists-error" class="error-banner hidden" role="alert"></div>
+        <div class="lists-local-label"><span class="lists-local-dot"></span> CORE SHARED // AVAILABLE OFFLINE</div>
+        <div id="lists-sync-status" class="lists-local-label" role="status">Local cache</div>
+          <div id="lists-sync-conflict" class="lists-confirm hidden" role="group" aria-label="List sync conflict">
+            <p>Core lists changed. Your local edits are safe. Resolve before syncing again.</p>
+            <div class="lists-actions"><button id="btn-lists-merge" class="unsc-btn unsc-btn-primary" type="button">Merge copies</button><button id="btn-lists-use-core" class="unsc-btn" type="button">Use Core copy</button></div>
+          </div>
+          <div id="lists-error" class="error-banner hidden" role="alert"></div>
         <div class="lists-controls">
           <label for="lists-picker" class="section-tag">ACTIVE LIST</label>
           <div class="lists-picker-row"><select id="lists-picker" class="unsc-input" aria-label="Choose list"></select><button id="btn-new-list" class="unsc-btn unsc-btn-primary" type="button">+ List</button></div>
@@ -396,7 +411,7 @@
         </div>
         <p id="lists-empty" class="lists-empty hidden">No lists yet. Create a list to get started.</p>
       </div>
-      <footer class="lists-footer">Stored on this phone. No PC connection required.</footer>
+      <footer class="lists-footer">Stored offline and synchronized with your Core when connected.</footer>
     </section>
   </div>
   <!-- CAMERA CAPTURE MODAL -->
@@ -445,8 +460,10 @@
   <script src="js/voice-feedback.js"></script>
   <script src="js/updater.js"></script>
   <script src="js/terminal.js"></script>
+  <script src="js/ecosystem.js"></script>
   <script src="js/app.js"></script>
   <script src="js/lists.js"></script>
   <script src="js/show.js"></script>
+  <script src="js/commands.js"></script>
 </body>
 </html>
