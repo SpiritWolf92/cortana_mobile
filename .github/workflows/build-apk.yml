@@ -1,16 +1,16 @@
-name: Build Cortana Mobile APK
+name: Build Cortana Show APK
 
 on:
   push:
-    tags: [ "v*" ]
-    branches: [ "mobile-v0.3.9-candidate" ]
+    branches: ["cortana-show"]
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build-android-apk:
+    if: github.ref == 'refs/heads/cortana-show'
     runs-on: ubuntu-latest
 
     steps:
@@ -49,6 +49,8 @@ jobs:
           node tests/test_lists_v038.cjs
           npm run test:ui
           node tests/test_api_v034.cjs
+          node tests/test_show.cjs
+          python3 tests/test_show_package.py
           for f in www/js/*.js; do node --check "$f"; done
 
       - name: Add Android platform & sync web assets
@@ -287,7 +289,44 @@ jobs:
                   if fn.endswith(".java"):
                       shutil.copy2(os.path.join(src_java_dir, fn), os.path.join(dst_java_dir, fn))
 
+          if app is not None:
+              for act_el in app.findall("activity"):
+                  act_name = act_el.attrib.get(f"{ns}name", "")
+                  if act_name in (".MainActivity", "com.cortana.mobile.MainActivity"):
+                      act_el.set(f"{ns}launchMode", "singleTask")
+                      act_el.set(f"{ns}exported", "true")
+                      home_if = ET.SubElement(act_el, "intent-filter")
+                      ET.SubElement(home_if, "action", {f"{ns}name": "android.intent.action.MAIN"})
+                      for cat in ("android.intent.category.HOME", "android.intent.category.DEFAULT"):
+                          ET.SubElement(home_if, "category", {f"{ns}name": cat})
+                      break
+              else:
+                  raise RuntimeError("Show MainActivity missing")
+
           tree.write(manifest_path, encoding="utf-8", xml_declaration=True)
+
+          # Isolate Cortana Show as a separate Android package (com.cortana.show)
+          # with versionName "0.3.9-show", keeping Java package com.cortana.mobile intact.
+          gradle_path = "android/app/build.gradle"
+          if os.path.exists(gradle_path):
+              with open(gradle_path, "r", encoding="utf-8") as gf:
+                  gtxt = gf.read()
+              gtxt, n = __import__("re").subn(r'applicationId\s+"com\.cortana\.mobile"', 'applicationId "com.cortana.show"', gtxt, count=1)
+              assert n == 1, "Expected mobile applicationId"
+              gtxt, n = __import__("re").subn(r'versionName\s+"0\.3\.9"', 'versionName "0.3.9-show"', gtxt, count=1)
+              assert n == 1, "Expected released Mobile version"
+              with open(gradle_path, "w", encoding="utf-8") as gf:
+                  gf.write(gtxt)
+          strings_path = "android/app/src/main/res/values/strings.xml"
+          if os.path.exists(strings_path):
+              with open(strings_path, "r", encoding="utf-8") as sf:
+                  stxt = sf.read()
+              stxt = stxt.replace('<string name="app_name">Cortana</string>', '<string name="app_name">Cortana Show</string>')
+              stxt = stxt.replace('<string name="title_activity_main">Cortana</string>', '<string name="title_activity_main">Cortana Show</string>')
+              stxt = stxt.replace('<string name="package_name">com.cortana.mobile</string>', '<string name="package_name">com.cortana.show</string>')
+              stxt = stxt.replace('<string name="custom_url_scheme">com.cortana.mobile</string>', '<string name="custom_url_scheme">com.cortana.show</string>')
+              with open(strings_path, "w", encoding="utf-8") as sf:
+                  sf.write(stxt)
 
           # Widget resources
           res_base = "android/app/src/main/res"
@@ -805,6 +844,44 @@ jobs:
                                   context.startActivity(fallback);
                               } catch (Exception ignored) {}
                           }
+                      }
+                  }
+
+                  @JavascriptInterface
+                  public boolean openAndroidSettings() {
+                      try {
+                          android.content.Intent i = new android.content.Intent(
+                              android.provider.Settings.ACTION_SETTINGS
+                          ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                          context.startActivity(i);
+                          return true;
+                      } catch (Exception ignored) { return false; }
+                  }
+
+                  @JavascriptInterface
+                  public boolean openWifiSettings() {
+                      try {
+                          android.content.Intent i = new android.content.Intent(
+                              android.provider.Settings.ACTION_WIFI_SETTINGS
+                          ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                          context.startActivity(i);
+                          return true;
+                      } catch (Exception ignored) { return false; }
+                  }
+
+                  @JavascriptInterface
+                  public void setScreenBrightness(float brightness) {
+                      MainActivity act = activity.get();
+                      if (act != null && !act.isFinishing()) {
+                          act.runOnUiThread(() -> {
+                              try {
+                                  android.view.WindowManager.LayoutParams lp = act.getWindow().getAttributes();
+                                  lp.screenBrightness = brightness < 0f
+                                      ? android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                                      : Math.max(0.05f, Math.min(1.0f, brightness));
+                                  act.getWindow().setAttributes(lp);
+                              } catch (Exception ignored) {}
+                          });
                       }
                   }
 
@@ -2590,6 +2667,10 @@ jobs:
               import android.net.Uri;
               import android.os.Build;
               import android.os.Bundle;
+              import android.view.View;
+              import android.view.WindowInsets;
+              import android.view.WindowInsetsController;
+              import android.view.WindowManager;
               import android.webkit.DownloadListener;
               import android.webkit.PermissionRequest;
               import android.webkit.WebResourceRequest;
@@ -2673,6 +2754,8 @@ jobs:
                   @Override
                   public void onCreate(Bundle savedInstanceState) {
                       super.onCreate(savedInstanceState);
+                      getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                      enableImmersiveMode();
                       requestMissingMediaPermissions();
                       getOnBackPressedDispatcher().addCallback(this, new androidx.activity.OnBackPressedCallback(true) {
                           @Override
@@ -2723,6 +2806,12 @@ jobs:
                               @Override
                               public void onPermissionRequest(final PermissionRequest request) {
                                   runOnUiThread(() -> {
+                                      Uri origin = request.getOrigin();
+                                      if (origin == null || !"localhost".equalsIgnoreCase(origin.getHost())
+                                              || !("http".equals(origin.getScheme()) || "https".equals(origin.getScheme()))) {
+                                          request.deny();
+                                          return;
+                                      }
                                       String[] resources = request.getResources();
                                       List<String> granted = new ArrayList<>();
                                       for (String r : resources) {
@@ -2745,6 +2834,41 @@ jobs:
                                   });
                               }
                           });
+                      }
+                  }
+
+                  @Override
+                  public void onResume() {
+                      super.onResume();
+                      enableImmersiveMode();
+                  }
+
+                  @Override
+                  public void onWindowFocusChanged(boolean hasFocus) {
+                      super.onWindowFocusChanged(hasFocus);
+                      if (hasFocus) {
+                          enableImmersiveMode();
+                      }
+                  }
+
+                  private void enableImmersiveMode() {
+                      View decorView = getWindow().getDecorView();
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                          getWindow().setDecorFitsSystemWindows(false);
+                          WindowInsetsController controller = decorView.getWindowInsetsController();
+                          if (controller != null) {
+                              controller.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+                              controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                          }
+                      } else {
+                          decorView.setSystemUiVisibility(
+                              View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                              | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                              | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                              | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                              | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                              | View.SYSTEM_UI_FLAG_FULLSCREEN
+                          );
                       }
                   }
 
@@ -2805,57 +2929,69 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug
-          if [ "$HAS_KEYSTORE" = "true" ]; then
-            BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
-            "$BUILD_TOOLS/apksigner" sign \
-              --ks app/cortana-signing.keystore \
-              --ks-key-alias "$KEY_ALIAS" \
-              --ks-pass "env:KEYSTORE_PASSWORD" \
-              --key-pass "env:KEY_PASSWORD" \
-              --out app/build/outputs/apk/debug/Cortana-Mobile.apk \
-              app/build/outputs/apk/debug/app-debug.apk
-          elif [[ "$GITHUB_REF" == refs/tags/* || "$GITHUB_REF" == refs/heads/mobile-v0.3.9-candidate ]]; then
-            echo "Persistent signing key required for update-compatible APK" >&2
+          ./gradlew assembleRelease
+          if [ "$HAS_KEYSTORE" != "true" ]; then
+            echo "Persistent release signing key is required for Cortana Show (refusing debug-signed APK)" >&2
             exit 1
-          else
-            cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/Cortana-Mobile.apk
           fi
+          BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks app/cortana-signing.keystore \
+            --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass "env:KEYSTORE_PASSWORD" \
+            --key-pass "env:KEY_PASSWORD" \
+            --out app/build/outputs/apk/release/Cortana-Show.apk \
+            app/build/outputs/apk/release/app-release-unsigned.apk
 
-      - name: Verify update identity and signing certificate
+      - name: Verify Show package identity, signing certificate, and 32-bit ARM (armeabi-v7a) support
         run: |
           set -euo pipefail
           BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
-          APK=android/app/build/outputs/apk/debug/Cortana-Mobile.apk
+          APK=android/app/build/outputs/apk/release/Cortana-Show.apk
           "$BUILD_TOOLS/apksigner" verify "$APK"
-          if [[ "$HAS_KEYSTORE" == true ]]; then
-            java -cp "$BUILD_TOOLS/lib/apksigner.jar" tests/VerifyApkSigner.java "$APK" ae5ba4751438c0ea08cde4196b0a79d38a8faf38d64eb055cf178fbfbc2fc3f5
-          fi
+          java -cp "$BUILD_TOOLS/lib/apksigner.jar" tests/VerifyApkSigner.java "$APK" ae5ba4751438c0ea08cde4196b0a79d38a8faf38d64eb055cf178fbfbc2fc3f5
           VERSION=$(node -p "require('./package.json').version")
+          SHOW_VERSION="${VERSION}-show"
           CODE=$(node -p "let v=require('./package.json').version.split('.').map(Number);v[0]*1000000+v[1]*1000+v[2]")
           "$BUILD_TOOLS/aapt" dump badging "$APK" > /tmp/cortana_apk_badging.txt
           grep '^package:' /tmp/cortana_apk_badging.txt
-          python3 - "$VERSION" "$CODE" <<'PY'
+          grep '^native-code:' /tmp/cortana_apk_badging.txt || true
+          python3 - "$SHOW_VERSION" "$CODE" <<'PY'
           import pathlib,re,sys
           line=next(x for x in pathlib.Path('/tmp/cortana_apk_badging.txt').read_text().splitlines() if x.startswith('package:'))
           fields=dict(re.findall(r"(\w+)='([^']*)'",line))
-          assert fields.get('name')=='com.cortana.mobile', 'APK package mismatch'
-          assert fields.get('versionCode')==sys.argv[2], 'APK versionCode mismatch'
-          assert fields.get('versionName')==sys.argv[1], 'APK versionName mismatch'
+          assert fields.get('name')=='com.cortana.show', f"APK package mismatch: {fields.get('name')}"
+          assert fields.get('versionCode')==sys.argv[2], f"APK versionCode mismatch: {fields.get('versionCode')}"
+          assert fields.get('versionName')==sys.argv[1], f"APK versionName mismatch: {fields.get('versionName')}"
           PY
-          if [[ "$GITHUB_REF" == refs/tags/* ]]; then test "$GITHUB_REF_NAME" = "v$VERSION"; fi
+          echo "Checking 32-bit ARM (armeabi-v7a) native libraries for Fire HD 8 (onyx):"
+          python3 - "$APK" <<'PY'
+          import sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              actual=set(z.namelist())
+              expected={"lib/armeabi-v7a/"+n for n in ("libonnxruntime.so","libsherpa-onnx-c-api.so","libsherpa-onnx-cxx-api.so","libsherpa-onnx-jni.so")}
+              missing=expected-actual
+              assert not missing, f"Missing armv7 speech libraries: {missing}"
+              print("All four armv7 speech libraries present")
+          PY
+          grep -q "^application-label:'Cortana Show'" /tmp/cortana_apk_badging.txt
+          if grep -q '^application-debuggable' /tmp/cortana_apk_badging.txt; then
+            echo "Show must not be debuggable" >&2; exit 1
+          fi
+          python3 - <<'PY'
+          import pathlib, re
+          s=pathlib.Path("/tmp/cortana_apk_badging.txt").read_text()
+          assert int(re.search(r"sdkVersion:'(\d+)'",s).group(1))<=28, "Fire OS API28 unsupported"
+          PY
+          "$BUILD_TOOLS/aapt" dump xmltree "$APK" AndroidManifest.xml > /tmp/show-manifest.txt
+          grep -q 'android.intent.category.HOME' /tmp/show-manifest.txt
+          grep -q 'android.intent.category.DEFAULT' /tmp/show-manifest.txt
+          grep -q 'android.permission.CAMERA' /tmp/show-manifest.txt
           sha256sum "$APK"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Cortana-Mobile-debug.apk
-          path: android/app/build/outputs/apk/debug/Cortana-Mobile.apk
+          name: Cortana-Show-release-signed.apk
+          path: android/app/build/outputs/apk/release/Cortana-Show.apk
           retention-days: 30
-
-      - name: Publish GitHub Release (on v* tag)
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: android/app/build/outputs/apk/debug/Cortana-Mobile.apk
-          generate_release_notes: true

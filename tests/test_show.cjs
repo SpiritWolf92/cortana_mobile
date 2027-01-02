@@ -1,0 +1,63 @@
+const assert = require("node:assert/strict"), fs=require("node:fs"), vm=require("node:vm");
+const {JSDOM}=require("jsdom");
+const text = p=>fs.readFileSync(p,"utf8");
+let count=0;
+function pass(name){count++;console.log("PASS "+name);}
+(async()=>{
+  const dom=new JSDOM(text("www/index.html"),{url:"http://localhost",runScripts:"outside-only",pretendToBeVisual:true});
+  const w=dom.window,d=w.document,$=id=>d.getElementById(id);
+  const isHidden=id=>$(id).classList.contains("hidden");
+  const brightness=[],revoked=[];
+  let seq=0, tracks=[];
+  w.CortanaWidget={setScreenBrightness:x=>brightness.push(x),is24HourDisplay:()=>true};
+  w.URL.createObjectURL=()=> "blob:camera-"+(++seq);
+  w.URL.revokeObjectURL=u=>revoked.push(u);
+  w.HTMLMediaElement.prototype.play=async()=>{};
+  w.HTMLMediaElement.prototype.pause=()=>{};
+  w.HTMLCanvasElement.prototype.getContext=()=>({drawImage:()=>{}});
+  w.HTMLCanvasElement.prototype.toBlob=function(cb){ assert(this.width<=1280&&this.height<=1280); cb(new w.Blob(["image"],{type:"image/jpeg"})); };
+  function stream(){const t={readyState:"live",stop(){this.readyState="ended";},addEventListener(){}};tracks.push(t);return {getTracks:()=>[t],getVideoTracks:()=>[t]};}
+  let pending;
+  Object.defineProperty(w.navigator,"mediaDevices",{value:{getUserMedia:opts=>{assert.equal(opts.audio,false);return new Promise(r=>pending=r);}}});
+  w.eval(text("www/js/show.js"));
+  await new Promise(r=>w.setTimeout(r,0));
+  const show=w.CortanaShow;
+  assert(show);
+  const first=show.startCamera();show.stopCamera();const late=stream();pending(late);await first;
+  assert.equal(tracks[0].readyState,"ended");assert(isHidden("camera-indicator"));assert(isHidden("camera-backdrop"));pass("Late permission grant after camera close stops all tracks");
+  const second=show.startCamera();pending(stream());await second;
+  assert(show.isCameraActive());assert(!isHidden("camera-indicator"));assert(!isHidden("camera-modal-indicator"));
+  Object.defineProperty($("camera-preview"),"videoWidth",{value:1920});Object.defineProperty($("camera-preview"),"videoHeight",{value:1440});
+  $("btn-camera-capture").click();assert(show.getPendingAttachment());assert.equal(show.getPendingAttachment().mimeType,"image/jpeg");assert(isHidden("camera-indicator"));assert(tracks.every(t=>t.readyState==="ended"));pass("Explicit resized capture, indicator and camera stop");
+  const image=show.getPendingAttachment();show.clearPendingAttachment();assert.equal(show.getPendingAttachment(),null);assert(revoked.includes(image.url));assert(isHidden("attachment-bar"));pass("Remove clears volatile image, releases object URL");
+  const third=show.startCamera();Object.defineProperty(d,"hidden",{configurable:true,value:true});d.dispatchEvent(new w.Event("visibilitychange"));pending(stream());await third;
+  assert(tracks.every(t=>t.readyState==="ended"));assert(isHidden("camera-indicator"));Object.defineProperty(d,"hidden",{configurable:true,value:false});pass("Backgrounded pending camera grant cannot silently start camera");
+  show.showScreensaver();assert(!isHidden("screensaver-overlay"));assert.equal($("ss-ampm").textContent,"");assert.match($("ss-time").textContent,/^\d{2}:\d{2}$/);assert(brightness.at(-1)<1);pass("Offline clock and native dim request");
+  $("screensaver-overlay").click();assert(isHidden("screensaver-overlay"));assert.equal(brightness.at(-1),-1);pass("Touch wake restores system brightness");
+  show.setTurnActive(true);show.showScreensaver();assert(isHidden("screensaver-overlay"));show.setTurnActive(false);pass("Standby cannot interrupt active voice/chat turn");
+  show.showScreensaver();$("alarm-banner").classList.remove("hidden");await new Promise(r=>w.setTimeout(r,0));assert(isHidden("screensaver-overlay"));assert.equal(brightness.at(-1),-1);$("alarm-banner").classList.add("hidden");pass("Ringing alarm interrupts standby");
+  w.eval(text("www/js/updater.js"));await new Promise(r=>w.setTimeout(r,0));
+  assert.equal(w.CortanaUpdater.version,"0.3.9-show");assert.equal(await w.CortanaUpdater.checkForUpdates(),null);assert.equal(w.CortanaUpdater.repo,null);pass("Show never queries Mobile release channel");
+  dom.window.close();
+  const sandbox={window:{},AbortController,clearTimeout,setTimeout,fetch:null,FormData,Blob,TextDecoder};
+  vm.createContext(sandbox);vm.runInContext(text("www/js/api.js"),sandbox);const api=sandbox.window.CORTANA_API;
+  const blob=new Blob(["abc"],{type:"image/jpeg"});let calls=0;
+  sandbox.fetch=async(url,opts)=>{
+    calls++;assert.equal(url,"http://local/api/attachments/chat");assert.equal(opts.redirect,"error");
+    assert.equal(opts.headers.Authorization,"Bearer token");assert.equal(opts.headers["X-Cortana-Request-Id"],"req");assert.equal(opts.headers["X-Cortana-Device"],"dev");assert.equal(opts.headers["X-Cortana-Device-Key"],"key");assert(!opts.headers["Content-Type"]);
+    assert.equal(opts.body.get("sessionId"),"session");assert.equal(opts.body.get("messageId"),"req");assert.equal(opts.body.get("source"),"cortana_show");assert.equal(opts.body.get("image").size,3);
+    return {ok:true,status:200,text:async()=>JSON.stringify({reply:"OK"})};
+  };
+  const opts={sessionId:"session",requestId:"req",deviceId:"dev",deviceKey:"key",text:"What do you see?"};
+  assert.equal((await api.sendImageMessage("http://local","token",blob,opts)).messageId,"req");assert.equal(calls,1);pass("Authenticated multipart image request with exact session and correlation");
+  for(const status of [404,405,501,401,403]){
+    let attempts=0;sandbox.fetch=async()=>{attempts++;return {ok:false,status};};
+    await assert.rejects(api.sendImageMessage("http://local","token",blob,opts),new RegExp("HTTP "+status));assert.equal(attempts,1);
+  }pass("Missing endpoint/auth rejection is explicit, never silently replayed");
+  sandbox.fetch=async()=>{throw Error("Unexpected request")};
+  await assert.rejects(api.sendImageMessage("http://local","token",new Blob([]),opts),/empty/);
+  await assert.rejects(api.sendImageMessage("http://local","token",new Blob([new Uint8Array(4*1024*1024+1)]),opts),/4 MB/);
+  await assert.rejects(api.sendImageMessage("http://local","token",blob,{...opts,mimeType:"text/plain"}),/Unsupported/);
+  pass("Empty, oversize and unsupported images rejected before networking");
+  console.log("SHOW CORPUS PASSED "+count+"/12");assert.equal(count,12);
+})().catch(e=>{console.error(e);process.exit(1)});

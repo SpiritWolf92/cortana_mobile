@@ -21,7 +21,7 @@ class TestMobileV036(unittest.TestCase):
 
     def test_version_and_whisper_pinned(self):
         self.assertRegex(self.upd, r'const APP_VERSION = "0\.3\.\d+";')
-        self.assertRegex(self.html, r'<span id="meta-app-version">v0\.3\.\d+</span>')
+        self.assertRegex(self.html, r'<span id="meta-app-version">v0\.3\.\d+-show</span>')
         self.assertIn('WHISPER_MODEL: "base.en"', self.yml)
         self.assertIn("475bc7052ce299c007f6d5d5407ba8601f819a2867f6eecee510ed17df581542", self.yml)
         self.assertIn("python3 tests/test_v036.py", self.yml)

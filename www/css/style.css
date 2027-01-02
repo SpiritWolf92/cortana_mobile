@@ -824,3 +824,141 @@ html, body {
 #screen-landing .terminal-orb { width:clamp(64px,21vw,100px); }
 #screen-landing .terminal-command { margin-top:4px; }
 #screen-landing .terminal-actions { padding:8px; }
+
+/* Cortana Show — Camera indicator, capture modal, attachment preview, and Standby Clock */
+.camera-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 86, 102, 0.7);
+  background: rgba(120, 18, 30, 0.55);
+  color: #ffe3e6;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+}
+.cam-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #ff4757;
+  box-shadow: 0 0 8px #ff4757;
+}
+.unsc-btn.camera-active {
+  border-color: #ff5666;
+  color: #ffe3e6;
+}
+.attachment-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  margin-bottom: 6px;
+  border-radius: 8px;
+  border: 1px solid rgba(81, 221, 250, 0.4);
+  background: rgba(10, 32, 46, 0.75);
+}
+.attachment-thumb {
+  width: 44px;
+  height: 44px;
+  object-fit: cover;
+  border-radius: 6px;
+  border: 1px solid rgba(81, 221, 250, 0.5);
+}
+.attachment-meta {
+  flex: 1;
+  font-size: 12px;
+  color: #a9d9ea;
+}
+.chat-inline-thumb {
+  display: block;
+  max-width: 180px;
+  max-height: 180px;
+  border-radius: 8px;
+  margin-bottom: 6px;
+  border: 1px solid rgba(81, 221, 250, 0.45);
+}
+.camera-sheet {
+  max-width: 560px;
+}
+.camera-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: #040b12;
+  border: 1px solid rgba(81, 221, 250, 0.35);
+  border-radius: 10px;
+  overflow: hidden;
+  margin-bottom: 10px;
+}
+.camera-preview {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.camera-actions {
+  justify-content: flex-end;
+}
+.unsc-select {
+  background: #0d2536;
+  color: #dffaff;
+  border: 1px solid rgba(81, 221, 250, 0.45);
+  border-radius: 6px;
+  padding: 5px 8px;
+  font-size: 12px;
+}
+.screensaver-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: #000000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  user-select: none;
+}
+.ss-content {
+  text-align: center;
+  transition: transform 1.2s ease, opacity 0.3s ease;
+  color: #7ee3ff;
+  padding: 24px;
+}
+.ss-tag {
+  font-size: 11px;
+  letter-spacing: 0.22em;
+  color: rgba(126, 227, 255, 0.65);
+  margin-bottom: 14px;
+}
+.ss-time-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 12px;
+}
+.ss-time {
+  font-size: clamp(64px, 16vw, 136px);
+  font-weight: 300;
+  letter-spacing: 0.04em;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 0 28px rgba(81, 221, 250, 0.28);
+}
+.ss-ampm {
+  font-size: clamp(20px, 4vw, 32px);
+  letter-spacing: 0.12em;
+  color: rgba(126, 227, 255, 0.72);
+}
+.ss-date {
+  margin-top: 12px;
+  font-size: clamp(16px, 3vw, 24px);
+  letter-spacing: 0.08em;
+  color: rgba(180, 236, 255, 0.78);
+}
+.ss-hint {
+  margin-top: 28px;
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  color: rgba(126, 227, 255, 0.42);
+}

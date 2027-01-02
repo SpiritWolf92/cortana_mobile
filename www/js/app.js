@@ -28,6 +28,8 @@
     btnRefresh: $("btn-refresh"),
     btnVoiceToggle: $("btn-voice-toggle"),
     btnOpenSettings: $("btn-open-settings"),
+    btnOpenAndroidSettings: $("btn-open-android-settings"),
+    btnOpenWifiSettings: $("btn-open-wifi-settings"),
     settingsBackdrop: $("settings-backdrop"),
     btnCloseSettings: $("btn-close-settings"),
     btnOpenPrefs: $("btn-open-prefs"),
@@ -197,6 +199,7 @@
   function setConn(state, _label) { connState = offlineMode ? "offline" : state; renderUnifiedStatus(); }
   function setCortanaState(state) {
     turnState = ["idle","listening","thinking","speaking"].includes(state) ? state : "idle";
+    window.CortanaShow?.setTurnActive?.(turnState !== "idle");
     renderUnifiedStatus();
   }
 
@@ -298,6 +301,7 @@
   }
 
   function renderHistory(messages) {
+    el.chatLog.querySelectorAll("img[data-camera-url]").forEach(img => URL.revokeObjectURL(img.dataset.cameraUrl));
     el.chatLog.querySelectorAll(".msg").forEach((n) => n.remove());
     if (!Array.isArray(messages) || messages.length === 0) {
       el.emptyState.classList.remove("hidden");
@@ -617,16 +621,26 @@
   }
 
   async function sendText() {
-    const text = el.chatInput.value.trim();
+    const attachment = window.CortanaShow?.getPendingAttachment?.() || null;
+    const rawText = el.chatInput.value.trim();
+    const text = rawText || (attachment ? "What do you see?" : "");
     if (!text || sending) return;
     sending = true;
     el.chatInput.value = "";
-    appendMessage("user", text);
+    const userMsg = appendMessage("user", text);
+    if (attachment && userMsg && userMsg.body) {
+      const img = document.createElement("img");
+      const thumbnailUrl = URL.createObjectURL(attachment.blob);
+      img.src = thumbnailUrl;
+      img.dataset.cameraUrl = thumbnailUrl;
+      img.alt = "Sent camera frame";
+      img.className = "chat-inline-thumb";
+      userMsg.body.prepend(img);
+    }
 
-    // Local-first fast path: single execution authority per turn.
-    // A matched local command (succeeded, denied, or failed) MUST NEVER be retried through the server.
+    // Local-first fast path only for text-only turns.
     const wb = window.CortanaWidget;
-    if (wb && typeof wb.tryLocalCommand === "function") {
+    if (!attachment && wb && typeof wb.tryLocalCommand === "function") {
       try {
         const localRes = JSON.parse(wb.tryLocalCommand(text) || "{}");
         if (localRes && localRes.matched) {
@@ -647,7 +661,7 @@
     }
 
     if (!pairing || offlineMode || (!isBrainReachable() && !await refreshHttpStatus({silent:true}))) {
-      appendMessage("assistant", "PC brain not connected. Local phone commands still work.");
+      appendMessage("assistant", attachment ? "PC brain not connected. Camera frame kept ready to retry." : "PC brain not connected. Local phone commands still work.");
       sending = false;
       setCortanaState("idle");
       return;
@@ -655,19 +669,35 @@
 
     streamingNode = appendMessage("assistant", "");
     setCortanaState("thinking");
-    el.telemetry1.textContent = "Thinking · routed through Windows Cortana…";
+    el.telemetry1.textContent = attachment ? "Uploading camera frame · routed to Core…" : "Thinking · routed through Windows Cortana…";
     const srvStart = Date.now();
     let deviceTurn = {};
 
     try {
       deviceTurn = beginDeviceTurn(wb);
-      const res = await api.sendChat(pairing.url, pairing.token, text, {
-        ...deviceTurn, speak: speakReplies,
-        onDelta: (_chunk, full) => {
-          if (streamingNode) streamingNode.body.textContent = full;
-          el.chatLog.scrollTop = el.chatLog.scrollHeight;
-        }
-      });
+      const session = attachment ? await api.fetchSessions(pairing.url, pairing.token) : null;
+      if (attachment && !session?.activeId) throw new Error("Cannot verify active Core conversation; reopen Chats before retrying.");
+      const res = attachment
+        ? await api.sendImageMessage(pairing.url, pairing.token, attachment.blob, {
+            ...deviceTurn,
+            text,
+            mimeType: attachment.mimeType,
+            fileName: attachment.fileName,
+            speak: speakReplies,
+            sessionId: session.activeId,
+            onDelta: (_chunk, full) => {
+              if (streamingNode) streamingNode.body.textContent = full;
+              el.chatLog.scrollTop = el.chatLog.scrollHeight;
+            }
+          })
+        : await api.sendChat(pairing.url, pairing.token, text, {
+            ...deviceTurn, speak: speakReplies,
+            onDelta: (_chunk, full) => {
+              if (streamingNode) streamingNode.body.textContent = full;
+              el.chatLog.scrollTop = el.chatLog.scrollHeight;
+            }
+          });
+      if (attachment && window.CortanaShow?.getPendingAttachment?.() === attachment) window.CortanaShow?.clearPendingAttachment?.();
       const srvMs = Math.max(0, Date.now() - srvStart);
       if (wb && typeof wb.recordServerLatency === "function") {
         try { wb.recordServerLatency(srvMs); } catch (_) {}
@@ -845,6 +875,12 @@
     updateSettingsMeta();
     el.prefsBackdrop.classList.add("hidden");
     el.settingsBackdrop.classList.remove("hidden");
+  });
+  el.btnOpenAndroidSettings?.addEventListener("click", () => {
+    if (!window.CortanaWidget?.openAndroidSettings?.()) showToast("Android Settings could not be opened.");
+  });
+  el.btnOpenWifiSettings?.addEventListener("click", () => {
+    if (!window.CortanaWidget?.openWifiSettings?.()) showToast("Wi-Fi Settings could not be opened.");
   });
   el.btnCloseSettings.addEventListener("click", () => el.settingsBackdrop.classList.add("hidden"));
   el.btnReconnect.addEventListener("click", () => {
@@ -1399,6 +1435,8 @@
     // v0.3.7 — Android Back navigation: close topmost active menu/editor/drawer/overlay first.
     // Returns true if something was dismissed; false lets MainActivity background the app normally.
     window.CortanaBackHandler = function () {
+      if (!$("screensaver-overlay")?.classList.contains("hidden") && $("screensaver-overlay")) { window.CortanaShow?.wakeScreensaver?.(); return true; }
+      if (!$("camera-backdrop")?.classList.contains("hidden") && $("camera-backdrop")) { window.CortanaShow?.stopCamera?.(); return true; }
       const openSwipe = document.querySelector(".schedule-swipe-wrap.open");
       if (openSwipe) {
         openSwipe.classList.remove("open");

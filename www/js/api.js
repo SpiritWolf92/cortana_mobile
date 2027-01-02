@@ -5,6 +5,7 @@ window.CORTANA_API = {
     status: "/api/status",
     history: "/api/history",
     chat: "/api/chat",
+    attachmentsChat: "/api/attachments/chat",
     voiceIn: "/api/voice/in",
     mirrorWs: "/ws/mirror"
   },
@@ -298,5 +299,80 @@ window.CORTANA_API = {
       reply: state.full || state.reply,
       audioBase64: state.audioBase64
     };
+  },
+
+  async sendImageMessage(
+    baseUrl,
+    token,
+    imageBlob,
+    {
+      text = "",
+      mimeType = "image/jpeg",
+      fileName = "capture.jpg",
+      speak = false,
+      sessionId = "",
+      requestId = "",
+      deviceId = "",
+      deviceKey = "",
+      onDelta,
+      onAudioChunk,
+      onDeviceAction
+    } = {}
+  ) {
+    const allowed = new Set(["image/jpeg", "image/png", "image/webp"]);
+    const type = String(mimeType || (imageBlob && imageBlob.type) || "").toLowerCase();
+    if (!allowed.has(type)) {
+      throw new Error("Unsupported image type. Use JPEG, PNG, or WebP.");
+    }
+    if (!imageBlob || !imageBlob.size) {
+      throw new Error("Captured image is empty.");
+    }
+    if (imageBlob.size > 4 * 1024 * 1024) {
+      throw new Error("Image exceeds 4 MB limit.");
+    }
+
+    const msgId = requestId || this.newRequestId();
+    const extra = { "X-Cortana-Request-Id": msgId };
+    if (deviceId && deviceKey) {
+      extra["X-Cortana-Device"] = deviceId;
+      extra["X-Cortana-Device-Key"] = deviceKey;
+    }
+
+    const form = new FormData();
+    form.append("v", "1");
+    form.append("source", "cortana_show");
+    form.append("messageId", msgId);
+    if (sessionId) form.append("sessionId", sessionId);
+    form.append("text", String(text || "").trim() || "What do you see?");
+    form.append("speak", speak ? "true" : "false");
+    form.append("image", imageBlob, fileName);
+
+    const res = await fetch(`${this.normalizeUrl(baseUrl)}${this.endpoints.attachmentsChat}`, {
+      method: "POST",
+      headers: this.authHeaders(token, extra),
+      redirect: "error",
+      body: form
+    });
+    if (res.status === 404 || res.status === 405 || res.status === 501) {
+      throw new Error(
+        `Core does not expose ${this.endpoints.attachmentsChat} yet (HTTP ${res.status}). Camera transfer requires Core's Gemma vision attachment endpoint.`
+      );
+    }
+    if (res.status === 401 || res.status === 403) {
+      throw new Error(`Image upload rejected (HTTP ${res.status} — check pairing token or device permissions).`);
+    }
+    if (!res.ok) {
+      throw new Error(`Image upload failed: HTTP ${res.status}`);
+    }
+
+    const state = {
+      full: "",
+      reply: "",
+      transcript: "",
+      audioBase64: null,
+      sentText: String(text || "")
+    };
+    await this._readReplyStream(res, state, onDelta, { onAudioChunk, onDeviceAction });
+    return { reply: state.full || state.reply, audioBase64: state.audioBase64, messageId: msgId };
   }
 };

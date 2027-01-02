@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no" />
   <meta name="theme-color" content="#04141d" />
-  <title>CORTANA // Mobile Link</title>
+  <title>CORTANA // Show</title>
   <link rel="stylesheet" href="css/style.css" />
   <link rel="stylesheet" href="css/lists.css" />
 </head>
@@ -25,7 +25,7 @@
   <div id="update-banner" class="update-banner hidden" role="status">
     <span id="update-banner-text">UPDATE AVAILABLE</span>
     <div class="update-banner-actions">
-      <a id="update-download-link" class="unsc-btn unsc-btn-primary unsc-btn-sm" href="https://github.com/SpiritWolf92/cortana_mobile/releases" target="_blank" rel="noopener noreferrer">Download APK</a>
+      <a id="update-download-link" class="unsc-btn unsc-btn-primary unsc-btn-sm" href="#" target="_blank" rel="noopener noreferrer">Download APK</a>
       <button id="btn-dismiss-update" class="unsc-btn unsc-btn-sm" type="button" aria-label="Dismiss update">&times;</button>
     </div>
   </div>
@@ -170,13 +170,21 @@
       <section class="composer-panel">
         <div class="composer-meta">
           <span id="conn-label"><span class="conn-dot" id="conn-dot" data-conn="offline"></span> Offline · local actions ready</span>
+          <span id="camera-indicator" class="camera-indicator hidden" aria-hidden="true"><span class="cam-dot"></span>CAMERA LIVE</span>
           <span id="voice-state">Voice · ready</span>
+        </div>
+
+        <div id="attachment-bar" class="attachment-bar hidden" aria-live="polite">
+          <img id="attachment-thumb" class="attachment-thumb" alt="Captured camera frame" />
+          <span id="attachment-meta" class="attachment-meta"></span>
+          <button id="btn-attachment-remove" class="unsc-btn unsc-btn-sm" type="button">Remove</button>
         </div>
 
         <textarea id="chat-input" class="unsc-textarea" rows="2" placeholder="Message Cortana…" enterkeyhint="send"></textarea>
 
         <div class="btn-row">
           <button id="btn-send" class="unsc-btn unsc-btn-primary" type="button">Send</button>
+          <button id="btn-camera" class="unsc-btn" type="button">Camera</button>
           <button id="btn-mic" class="unsc-btn" type="button">Push to talk</button>
           <button id="btn-stop-voice" class="unsc-btn" type="button">Stop voice</button>
         </div>
@@ -210,7 +218,7 @@
   <div id="update-backdrop" class="sheet-backdrop hidden">
     <div class="unsc-frame sheet" role="dialog" aria-modal="true" aria-label="Cortana software updates">
       <div class="sheet-head"><span class="section-tag">UPDATE // STABLE CHANNEL</span><button id="btn-close-update" class="unsc-btn unsc-btn-sm" type="button">Close</button></div>
-      <div class="meta-row"><span>APP VERSION</span><span id="meta-app-version">v0.3.9</span></div>
+      <div class="meta-row"><span>APP VERSION</span><span id="meta-app-version">v0.3.9-show</span></div>
       <div class="meta-row"><span>UPDATE STATUS</span><span id="meta-update-status">Ready to check</span></div>
       <button id="btn-check-updates" class="unsc-btn unsc-btn-primary btn-block" type="button">Check for updates</button>
     </div>
@@ -280,8 +288,14 @@
       <div class="perm-row"><div class="perm-label"><span>Full-screen alarms</span><span id="badge-perm-fullscreen" class="perm-badge denied">Denied</span></div><button id="btn-perm-fullscreen" class="unsc-btn unsc-btn-sm" type="button">Manage</button></div>
       <div class="perm-row"><div class="perm-label"><span>Battery optimization</span><span id="badge-perm-battery" class="perm-badge denied">Restricted</span></div><button id="btn-perm-battery" class="unsc-btn unsc-btn-sm" type="button">Manage</button></div>
       <div class="perm-row"><div class="perm-label"><span>Spotify alarm playback</span><span id="badge-spotify" class="perm-badge denied">Not connected</span></div><button id="btn-spotify-setup" class="unsc-btn unsc-btn-sm" type="button">Connect</button></div>
+      <div class="perm-row"><div class="perm-label"><span>Standby clock timeout</span></div><select id="select-ss-timeout" class="unsc-select"><option value="0">Off</option><option value="60000">1 min</option><option value="120000">2 min</option><option value="300000">5 min</option><option value="600000">10 min</option></select></div>
+      <div class="perm-row"><div class="perm-label"><span>Standby clock format</span></div><select id="select-ss-format" class="unsc-select"><option value="auto">Auto</option><option value="12">12-hour</option><option value="24">24-hour</option></select></div>
+      <div class="perm-row"><div class="perm-label"><span>Standby brightness</span><span id="label-ss-brightness" class="perm-badge">35%</span></div><input id="range-ss-brightness" type="range" min="10" max="100" step="5" value="35" aria-label="Standby brightness" /></div>
       <div class="sheet-actions">
+        <button id="btn-open-screensaver" class="unsc-btn btn-block" type="button">Enter Standby Clock</button>
         <button id="btn-open-settings" class="unsc-btn btn-block" type="button">Mobile Link / Pairing ›</button>
+        <button id="btn-open-android-settings" class="unsc-btn btn-block" type="button">Android Settings</button>
+        <button id="btn-open-wifi-settings" class="unsc-btn btn-block" type="button">Wi-Fi Settings</button>
         <button id="btn-return-terminal" class="unsc-btn btn-block" type="button">Return to terminal</button>
         <button id="btn-retry-register" class="unsc-btn btn-block" type="button">Re-register Device Link</button>
       </div>
@@ -384,11 +398,44 @@
       <footer class="lists-footer">Stored on this phone. No PC connection required.</footer>
     </section>
   </div>
+  <!-- CAMERA CAPTURE MODAL -->
+  <div id="camera-backdrop" class="sheet-backdrop hidden" role="dialog" aria-modal="true" aria-label="Camera capture">
+    <div class="unsc-frame sheet camera-sheet">
+      <div class="sheet-head">
+        <span class="section-tag">VISION CAPTURE</span>
+        <span id="camera-modal-indicator" class="camera-indicator hidden" aria-hidden="true"><span class="cam-dot"></span>CAMERA LIVE</span>
+        <button id="btn-camera-close" class="unsc-btn unsc-btn-sm" type="button" aria-label="Close camera">Close</button>
+      </div>
+      <div class="camera-stage">
+        <video id="camera-preview" class="camera-preview" autoplay playsinline muted></video>
+      </div>
+      <p id="camera-error" class="error-banner hidden" role="alert"></p>
+      <div class="btn-row camera-actions">
+        <button id="btn-camera-switch" class="unsc-btn" type="button">Flip</button>
+        <button id="btn-camera-capture" class="unsc-btn unsc-btn-primary" type="button">Capture</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- STANDBY / CLOCK SCREEN SAVER OVERLAY (works 100% offline) -->
+  <div id="screensaver-overlay" class="screensaver-overlay hidden" role="dialog" aria-modal="true" aria-label="Standby clock">
+    <div id="ss-content" class="ss-content">
+      <div class="ss-tag">UNSC // CORTANA SHOW · STANDBY</div>
+      <div class="ss-time-row">
+        <span id="ss-time" class="ss-time">12:00</span>
+        <span id="ss-ampm" class="ss-ampm">AM</span>
+      </div>
+      <div id="ss-date" class="ss-date">Friday, January 1</div>
+      <div class="ss-hint">Tap anywhere or say "Hey Cortana" to wake</div>
+    </div>
+  </div>
+
   <script src="js/api.js"></script>
   <script src="js/wav.js"></script>
   <script src="js/updater.js"></script>
   <script src="js/terminal.js"></script>
   <script src="js/app.js"></script>
   <script src="js/lists.js"></script>
+  <script src="js/show.js"></script>
 </body>
 </html>
