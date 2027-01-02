@@ -2,7 +2,7 @@ name: Build Cortana Show APK
 
 on:
   push:
-    branches: ["cortana-show", "show-ota-candidate"]
+    branches: ["cortana-show", "show-ota-candidate", "show-v0.3.11-candidate"]
     tags: ["show-v*"]
   workflow_dispatch:
 
@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   build-android-apk:
-    if: github.ref == 'refs/heads/cortana-show' || github.ref == 'refs/heads/show-ota-candidate' || startsWith(github.ref, 'refs/tags/show-v')
+    if: github.ref == 'refs/heads/cortana-show' || github.ref == 'refs/heads/show-ota-candidate' || github.ref == 'refs/heads/show-v0.3.11-candidate' || startsWith(github.ref, 'refs/tags/show-v')
     runs-on: ubuntu-latest
 
     steps:
@@ -48,6 +48,7 @@ jobs:
           node tests/test_terminal_v038.cjs
           node tests/test_terminal_layout.cjs
           node tests/test_lists_v038.cjs
+          node tests/test_ecosystem_lists.cjs
           node tests/test_voice_feedback.cjs
           mkdir -p /tmp/cortana-voice-feedback-test
           javac -d /tmp/cortana-voice-feedback-test native/src/com/cortana/mobile/VoiceFeedback.java tests/VoiceFeedbackTest.java
@@ -2129,6 +2130,21 @@ jobs:
                       }
                   }
 
+                  private boolean coreExplicitlyNotReady(String base, String token) {
+                      if (base == null || base.trim().isEmpty() || token == null || token.trim().isEmpty()) return false;
+                      java.net.HttpURLConnection c=null;
+                      try {
+                          c=(java.net.HttpURLConnection)new URL(DeviceProtocolClient.normalizeBase(base)+"/api/status").openConnection();
+                          c.setInstanceFollowRedirects(false);c.setConnectTimeout(2500);c.setReadTimeout(2500);
+                          c.setRequestProperty("Authorization","Bearer "+token.trim());
+                          if(c.getResponseCode()!=200)return false;
+                          java.io.ByteArrayOutputStream data=new java.io.ByteArrayOutputStream();
+                          try(java.io.InputStream in=c.getInputStream()){byte[] b=new byte[512];int n;while((n=in.read(b))!=-1){if(data.size()+n>8192)return false;data.write(b,0,n);}}
+                          Object ready=new org.json.JSONObject(data.toString("UTF-8")).opt("ready");
+                          return Boolean.FALSE.equals(ready);
+                      }catch(Exception e){return false;}finally{if(c!=null)c.disconnect();}
+                  }
+
                   private void confirmLocal(String message, boolean success) {
                       if (offlineFeedback == null) return;
                       SharedPreferences p = getSharedPreferences(WidgetBridge.PREFS_NAME, MODE_PRIVATE);
@@ -2293,6 +2309,13 @@ jobs:
                               confirmLocal(msg, false);
                               return "Server unavailable";
                           }
+                      }
+                      // Check the Core's actual model availability, not merely a TCP socket.
+                      if (coreExplicitlyNotReady(baseUrl, token)) {
+                          VoiceFeedback.route("core_not_ready", 0);
+                          recordVoiceDiag("core_not_ready",0,"Core connected; model not initialized");
+                          confirmLocal("Cortana Core is connected, but its model is not ready. Initialize Core on the PC.",false);
+                          return "Core not initialized";
                       }
                       // Server is the sole execution authority for conversational/research requests.
                       // Post-send timeouts are never replayed locally to prevent duplicate actions.
