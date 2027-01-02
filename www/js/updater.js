@@ -1,7 +1,7 @@
 // Cortana Show has its own prerelease channel; never query Mobile /releases/latest.
 (function () {
   "use strict";
-  const APP_VERSION = "0.3.11";
+  const APP_VERSION = "0.3.12";
   const SHOW_VERSION = APP_VERSION + "-show";
   const GITHUB_REPO = "SpiritWolf92/cortana_mobile";
   const RELEASES = "https://api.github.com/repos/" + GITHUB_REPO + "/releases";

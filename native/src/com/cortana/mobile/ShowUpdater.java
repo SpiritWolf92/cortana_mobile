@@ -36,7 +36,11 @@ public final class ShowUpdater {
         return Build.VERSION.SDK_INT >= 28 ? p.getLongVersionCode() : p.versionCode;
     }
     private static int certFlags() {
-        return Build.VERSION.SDK_INT >= 28 ? PackageManager.GET_SIGNING_CERTIFICATES : PackageManager.GET_SIGNATURES;
+        // Android 9 getPackageArchiveInfo collects certificates only when GET_SIGNATURES is set.
+        // Request both flags so modern SigningInfo is populated; still verify current signer only.
+        return Build.VERSION.SDK_INT >= 28
+            ? PackageManager.GET_SIGNATURES | PackageManager.GET_SIGNING_CERTIFICATES
+            : PackageManager.GET_SIGNATURES;
     }
     private static String hex(byte[] b) {
         StringBuilder s = new StringBuilder();
@@ -115,9 +119,13 @@ public final class ShowUpdater {
                 status = "Verifying package, signer and version...";
                 PackageInfo candidate = app.getPackageManager().getPackageArchiveInfo(target.getAbsolutePath(), certFlags());
                 PackageInfo current = app.getPackageManager().getPackageInfo(PACKAGE, certFlags());
-                if (candidate == null || !PACKAGE.equals(candidate.packageName) || !pinned(candidate)
-                    || versionCode(candidate) != code(version) || !(version+"-show").equals(candidate.versionName)
-                    || versionCode(candidate) <= versionCode(current)) throw new SecurityException("Show APK package, signer, or version mismatch");
+                if (candidate == null) throw new SecurityException("Android could not parse Show APK");
+                if (!PACKAGE.equals(candidate.packageName)) throw new SecurityException("Show APK package mismatch");
+                if (!pinned(candidate)) throw new SecurityException("Show APK signer missing or does not match pinned certificate");
+                if (versionCode(candidate) != code(version) || !(version+"-show").equals(candidate.versionName))
+                    throw new SecurityException("Show APK version mismatch");
+                if (!pinned(current) || versionCode(candidate) <= versionCode(current))
+                    throw new SecurityException("Installed Show identity changed or update is not newer");
                 Uri uri = FileProvider.getUriForFile(app, PACKAGE + ".ota", target);
                 Intent installer = new Intent(Intent.ACTION_INSTALL_PACKAGE)
                     .setData(uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);

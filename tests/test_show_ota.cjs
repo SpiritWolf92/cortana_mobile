@@ -1,6 +1,8 @@
 const assert=require("node:assert/strict");
 const fs=require("node:fs");
 const {JSDOM}=require("jsdom");
+const current=JSON.parse(fs.readFileSync("package.json","utf8")).version;
+const parts=current.split(".").map(Number), next=(n)=>[parts[0],parts[1],parts[2]+n].join(".");
 const ui=fs.readFileSync("www/index.html","utf8"), src=fs.readFileSync("www/js/updater.js","utf8");
 (async()=>{
  const dom=new JSDOM(ui,{url:"http://localhost",runScripts:"outside-only"});
@@ -18,8 +20,8 @@ const ui=fs.readFileSync("www/index.html","utf8"), src=fs.readFileSync("www/js/u
    release("0.3.97",{assets:[]}),
    release("0.3.10"),
    release("0.3.9"),
-   release("0.3.11"),
-   release("0.3.12")
+   release(next(1)),
+   release(next(2))
  ];
  releases.push({...release("0.3.90"),assets:[{...release("0.3.90").assets[0],digest:"sha256:broken"}]});
  releases.push({...release("0.3.91"),assets:[{...release("0.3.91").assets[0],browser_download_url:"https://evil.example/Cortana-Show.apk"}]});
@@ -34,10 +36,10 @@ const ui=fs.readFileSync("www/index.html","utf8"), src=fs.readFileSync("www/js/u
  w.CortanaWidget={installShowUpdate:(...args)=>installed.push(args),getShowUpdateStatus:()=>"Verified update. Confirm installation"};
  w.eval(src);await new Promise(r=>w.setTimeout(r,0));
  let result=await w.CortanaUpdater.checkForUpdates({manual:true});
- assert.equal(result.tag,"show-v0.3.12");
+ assert.equal(result.tag,"show-v"+next(2));
  assert.equal(d.getElementById("update-download-link").textContent,"Install verified Show update");
  d.getElementById("update-download-link").click();
- assert.deepEqual(installed,[["0.3.12",hash,12345]]);
+ assert.deepEqual(installed,[[next(2),hash,12345]]);
  assert.equal(requests[0],"https://api.github.com/repos/SpiritWolf92/cortana_mobile/releases?per_page=100&page=1");
  releases=[release("0.3.10"),release("0.3.9")];
  result=await w.CortanaUpdater.checkForUpdates({manual:true});assert.equal(result.updateAvailable,false);
