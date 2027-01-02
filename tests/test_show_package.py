@@ -4,7 +4,7 @@ R=Path(__file__).resolve().parents[1]
 W=(R/".github/workflows/build-apk.yml").read_text(encoding="utf-8")
 class ShowPackage(unittest.TestCase):
  def test_release_isolation(self):
-  self.assertIn('branches: ["cortana-show", "show-ota-candidate", "show-v0.3.12-candidate", "show-local-utility-candidate", "show-cortana-wake-candidate", "show-ota-v0.3.14-approved"]',W)
+  self.assertIn('branches: ["cortana-show", "show-ota-candidate", "show-v0.3.12-candidate", "show-local-utility-candidate", "show-cortana-wake-candidate"]',W)
   self.assertIn("github.ref == 'refs/heads/cortana-show'",W)
   self.assertIn('tags: ["show-v*"]',W)
   self.assertIn("publish-show-prerelease:",W)
