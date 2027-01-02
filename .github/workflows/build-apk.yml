@@ -3,7 +3,7 @@ name: Build Cortana Mobile APK
 on:
   push:
     tags: [ "v*" ]
-    branches: [ "mobile-v0.3.10-ecosystem", "mobile-local-utility-candidate", "mobile-cortana-wake-candidate", "mobile-core-status-widget-candidate", "mobile-ota-v0.3.12-approved" ]
+    branches: [ "mobile-v0.3.10-ecosystem", "mobile-local-utility-candidate", "mobile-cortana-wake-candidate", "mobile-core-status-widget-candidate" ]
   workflow_dispatch:
 
 permissions:
@@ -3007,7 +3007,7 @@ jobs:
               --key-pass "env:KEY_PASSWORD" \
               --out app/build/outputs/apk/debug/Cortana-Mobile.apk \
               app/build/outputs/apk/debug/app-debug.apk
-          elif [[ "$GITHUB_REF" == refs/tags/* || "$GITHUB_REF" == refs/heads/mobile-v0.3.10-ecosystem || "$GITHUB_REF" == refs/heads/mobile-cortana-wake-candidate || "$GITHUB_REF" == refs/heads/mobile-core-status-widget-candidate || "$GITHUB_REF" == refs/heads/mobile-ota-v0.3.12-approved ]]; then
+          elif [[ "$GITHUB_REF" == refs/tags/* || "$GITHUB_REF" == refs/heads/mobile-v0.3.10-ecosystem || "$GITHUB_REF" == refs/heads/mobile-cortana-wake-candidate || "$GITHUB_REF" == refs/heads/mobile-core-status-widget-candidate ]]; then
             echo "Persistent signing key required for update-compatible APK" >&2
             exit 1
           else
@@ -3051,30 +3051,3 @@ jobs:
         with:
           files: android/app/build/outputs/apk/debug/Cortana-Mobile.apk
           generate_release_notes: true
-
-      # One explicitly approved publication; separate from the normal tag-driven release.
-      - name: Publish approved Mobile v0.3.12 OTA
-        if: github.ref == 'refs/heads/mobile-ota-v0.3.12-approved'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          TAG=v0.3.12
-          test "$GITHUB_REF" = refs/heads/mobile-ota-v0.3.12-approved
-          test "$(node -p "require('./package.json').version")" = 0.3.12
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/mobile-ota-v0.3.12-approved" --jq .object.sha)" = "$GITHUB_SHA"
-          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" --jq '.parents | map(.sha) | join(",")')" = a0e80eac75df8a3e7ecce6f1ced8fd1e0130d7b3
-          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = v0.3.11
-          test "$HAS_KEYSTORE" = true
-          APK=android/app/build/outputs/apk/debug/Cortana-Mobile.apk
-          BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
-          "$BUILD_TOOLS/apksigner" verify "$APK"
-          java -cp "$BUILD_TOOLS/lib/apksigner.jar" tests/VerifyApkSigner.java "$APK" ae5ba4751438c0ea08cde4196b0a79d38a8faf38d64eb055cf178fbfbc2fc3f5
-          test "$(sha256sum "$APK" | cut -d' ' -f1)" = e303f734728b7db5c5ad535cbed07863da190f1c5c31d25a349bc7eb11371eb8
-          # Atomic ref creation refuses preexisting tags; never move or overwrite a tag or release.
-          gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$GITHUB_SHA" --jq .object.sha | grep -Fx "$GITHUB_SHA"
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --latest --title "Cortana Mobile v0.3.12" --notes "Optional transparent text-only Core status widget, Operations label, and truthful Android full-screen alarm permission diagnostics. No OS permission bypass. Existing Mobile package and signing identity retained." "$APK"
-          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$TAG"
-          LOCAL_SHA=$(sha256sum "$APK" | cut -d' ' -f1)
-          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq '.assets[] | select(.name=="Cortana-Mobile.apk") | .digest' | grep -Fx "sha256:$LOCAL_SHA"
