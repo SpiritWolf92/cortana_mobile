@@ -386,6 +386,11 @@ public class DeviceProtocolClient {
             String city,
             String region,
             String observedAtUtcIso) {
+        return sendLocationContext(baseUrl,bearerToken,sessionId,consent,city,region,observedAtUtcIso,null);
+    }
+    public int sendLocationContext(String baseUrl,String bearerToken,String sessionId,boolean consent,
+            String city,String region,String observedAtUtcIso,String source) {
+        if(source!=null && !"manual".equals(source))return -2;
         String cleanBase = normalizeBase(baseUrl);
         String deviceId = getDeviceId();
         String deviceKey = getDeviceKey();
@@ -415,6 +420,7 @@ public class DeviceProtocolClient {
                 loc.put("city", cleanCity);
                 loc.put("region", cleanRegion);
                 loc.put("observedAt", observedAtUtcIso);
+                if("manual".equals(source))loc.put("source","manual");
                 body.put("location", loc);
             } else {
                 body.put("location", JSONObject.NULL);

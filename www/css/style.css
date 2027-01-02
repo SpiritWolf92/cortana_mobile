@@ -824,3 +824,5 @@ html, body {
 #screen-landing .terminal-orb { width:clamp(64px,21vw,100px); }
 #screen-landing .terminal-command { margin-top:4px; }
 #screen-landing .terminal-actions { padding:8px; }
+
+.orb-ring[data-state="warming"] {border-color:#e3ad52!important;box-shadow:none!important;} .orb-ring[data-state="warming"] .orb-core{background:#e3ad52!important;box-shadow:none!important;} .conn-dot[data-conn="warming"]{background:#e3ad52;box-shadow:none;}

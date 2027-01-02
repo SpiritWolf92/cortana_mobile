@@ -180,21 +180,28 @@
     el.pairError.classList.remove("hidden");
   }
 
+  let coreReadiness = "unknown";
+  function coreStatusLabel() {
+    return coreReadiness === "ready" ? "Ready · Core model loaded" : coreReadiness === "not_ready" ? "Connected · Core not initialized" : "Connected · Core readiness unconfirmed";
+  }
   function renderUnifiedStatus() {
     const online = !offlineMode && ["http","online"].includes(connState);
     const active = ["listening","thinking","speaking"].includes(turnState);
-    const state = active ? turnState : (online ? "ready" : "offline");
+    const state = active ? turnState : (online ? (coreReadiness === "ready" ? "ready" : "warming") : "offline");
     el.statusOrb.dataset.state = state === "ready" ? "idle" : state;
     el.statusText.textContent = state.toUpperCase();
     const desc = state === "offline"
       ? (connState === "reconnecting" && !offlineMode ? "Connecting… · local actions ready" : "Offline · local actions ready")
-      : state === "ready" ? "Ready · PC connected" : state[0].toUpperCase()+state.slice(1);
+      : (state === "ready" || state === "warming") ? coreStatusLabel() : state[0].toUpperCase()+state.slice(1);
     const dot=document.createElement("span");dot.className="conn-dot";dot.id="conn-dot";dot.dataset.conn=state;
     el.connLabel.replaceChildren(dot, document.createTextNode(" "+desc));
     el.connDot=dot;
-    $("landing-link").textContent = online ? "PC LINK: CONNECTED" : "PC LINK: OFFLINE / NOT INITIALIZED";
+    $("landing-link").textContent = online ? "PC LINK: " + (coreReadiness === "ready" ? "CORE READY" : coreReadiness === "not_ready" ? "CORE NOT INITIALIZED" : "CHECKING CORE") : "PC LINK: OFFLINE / NOT INITIALIZED";
   }
-  function setConn(state, _label) { connState = offlineMode ? "offline" : state; renderUnifiedStatus(); }
+  function setConn(state, _label) { connState = offlineMode ? "offline" : state; renderUnifiedStatus();
+    if(connState==="http"||connState==="online"){window.CortanaLists?.sync?.();window.CortanaCommands?.sync?.();}
+  }
+  window.CortanaEcosystem?.configure(()=>pairing?{url:pairing.url,token:pairing.token,online:!offlineMode&&Boolean(httpReachable||(ws&&ws.readyState===WebSocket.OPEN))}:null);
   function setCortanaState(state) {
     turnState = ["idle","listening","thinking","speaking"].includes(state) ? state : "idle";
     renderUnifiedStatus();
@@ -324,6 +331,8 @@
 
   function applyStatusTelemetry(status) {
     if (!status) return;
+    coreReadiness = status.ready === true ? "ready" : status.ready === false ? "not_ready" : "unknown";
+    renderUnifiedStatus();
     if (status.version) {
       pairing.version = status.version;
       savePairing(pairing);
@@ -343,18 +352,21 @@
   async function refreshHttpStatus({ silent = true } = {}) {
     if (!pairing || offlineMode) return false;
     try {
-      const status = await api.fetchStatus(pairing.url, pairing.token);
-      if (offlineMode || !pairing) return false;
+      const current = pairing;
+      const status = await api.fetchStatus(current.url, current.token);
+      if (offlineMode || !pairing || current.url !== pairing.url || current.token !== pairing.token) return false;
       httpReachable = true;
       if (document.visibilityState !== "hidden") window.CortanaWidget?.refreshLocationContext?.(false);
       applyStatusTelemetry(status);
       if (!ws || ws.readyState !== WebSocket.OPEN) {
         setConn("http", "Connected · HTTP");
-        el.telemetry1.textContent = "Ready · connected via HTTP";
+        el.telemetry1.textContent = coreStatusLabel();
       }
       return true;
     } catch (err) {
       httpReachable = false;
+      coreReadiness = "unknown";
+      renderUnifiedStatus();
       if (!ws || ws.readyState !== WebSocket.OPEN) {
         setConn("offline", "Offline");
         el.telemetry1.textContent = "PC unreachable";
@@ -426,7 +438,7 @@
     connectWs();
     clearInterval(statusPollTimer);
     statusPollTimer = setInterval(() => {
-      if (!ws || ws.readyState !== WebSocket.OPEN) refreshHttpStatus({ silent: true });
+      refreshHttpStatus({ silent: true });
     }, 15000);
   }
 
@@ -460,8 +472,9 @@
 
     ws.onopen = () => {
       wsEverOpened = true;
+      refreshHttpStatus({ silent: true });
       setConn("online", "Mirrored · live");
-      el.telemetry1.textContent = "Ready · live two-way mirror active";
+      el.telemetry1.textContent = coreStatusLabel();
     };
 
     ws.onmessage = (ev) => {
@@ -492,7 +505,7 @@
     ws.onclose = () => {
       if (httpReachable) {
         setConn("http", "Connected · HTTP");
-        el.telemetry1.textContent = "Ready · connected via HTTP";
+        el.telemetry1.textContent = coreStatusLabel();
       } else {
         setConn("offline", "Offline");
       }
@@ -616,7 +629,44 @@
     return err?.message || "Connection failed";
   }
 
+  let selectedImage=null,selectedImageUrl=null;
+  function clearImage(){
+    if(selectedImageUrl)URL.revokeObjectURL(selectedImageUrl);
+    selectedImage=null;selectedImageUrl=null;
+    if($("image-file"))$("image-file").value="";
+    $("image-attachment")?.classList.add("hidden");
+    $("image-preview")?.removeAttribute("src");
+  }
+  $("btn-attach-image")?.addEventListener("click",()=>{if(!sending)$("image-file")?.click();});
+  $("btn-remove-image")?.addEventListener("click",clearImage);
+  $("image-file")?.addEventListener("change",()=>{
+    const f=$("image-file").files?.[0];if(!f)return;
+    if(f.size>4*1024*1024||!["image/jpeg","image/png"].includes(f.type)){clearImage();showToast("Select a JPEG or PNG under 4 MB.");return;}
+    if(selectedImageUrl)URL.revokeObjectURL(selectedImageUrl);
+    selectedImage=f;selectedImageUrl=URL.createObjectURL(f);$("image-preview").src=selectedImageUrl;$("image-attachment").classList.remove("hidden");
+  });
+  async function sendSelectedImage(){
+    if(sending||!selectedImage)return;
+    const image=selectedImage,text=el.chatInput.value.trim()||"What do you see?",paired=pairing;
+    sending=true;let turn={},message=null;const wb=window.CortanaWidget;
+    try {
+      if(!paired||offlineMode||!await refreshHttpStatus({silent:true})||coreReadiness!=="ready")throw Error("Core must be connected and initialized to process images.");
+      const sessions=await api.fetchSessions(paired.url,paired.token);
+      if(!pairing||pairing.url!==paired.url||pairing.token!==paired.token||!sessions.activeId)throw Error("Core conversation changed.");
+      turn=beginDeviceTurn(wb);
+      const user=appendMessage("user",text+"\n[Image attachment]");
+      const localUrl=URL.createObjectURL(image);const preview=document.createElement("img");
+      preview.alt="Sent image";preview.style.maxWidth="100%";preview.style.maxHeight="180px";preview.onload=()=>URL.revokeObjectURL(localUrl);preview.src=localUrl;user.body.append(preview);
+      clearImage();el.chatInput.value="";
+      message=appendMessage("assistant","");setCortanaState("thinking");
+      const result=await api.sendImageMessage(paired.url,paired.token,image,{...turn,text,speak:speakReplies,sessionId:sessions.activeId,onDelta:(_c,full)=>message.body.textContent=full});
+      message.body.textContent=result.reply;
+      if(result.audioBase64&&speakReplies)playBase64Wav(result.audioBase64);
+    }catch(e){if(message)message.body.textContent="[Image delivery not confirmed. Check Core before retrying.]";showToast(e.message||"Image failed");}
+    finally{finishDeviceTurn(wb,turn);sending=false;setCortanaState("idle");}
+  }
   async function sendText() {
+    if(selectedImage){await sendSelectedImage();return;}
     const text = el.chatInput.value.trim();
     if (!text || sending) return;
     sending = true;
@@ -653,6 +703,12 @@
       return;
     }
 
+    if (coreReadiness === "not_ready") {
+      if (!await refreshHttpStatus({silent:true}) || coreReadiness !== "ready") {
+        appendMessage("assistant", "Core is connected but its model is not ready. Initialize Core on the PC and try again.");
+        sending=false;setCortanaState("idle");return;
+      }
+    }
     streamingNode = appendMessage("assistant", "");
     setCortanaState("thinking");
     el.telemetry1.textContent = "Thinking · routed through Windows Cortana…";
@@ -684,7 +740,7 @@
         }
         if (speakReplies) playBase64Wav(res.audioBase64);
       }
-      el.telemetry1.textContent = "Ready · live two-way mirror active";
+      el.telemetry1.textContent = coreStatusLabel();
       v03RefreshUi();
     } catch (err) {
       const errorText = refreshUnauthorized(wb,deviceTurn,err);
@@ -751,6 +807,11 @@
           return;
         }
 
+        if (coreReadiness === "not_ready" && (!await refreshHttpStatus({silent:true}) || coreReadiness !== "ready")) {
+          if (offlineTranscript) appendMessage("user",offlineTranscript);
+          appendMessage("assistant","Core is connected but its model is not ready. Initialize Core on the PC and try again.");
+          el.voiceState.textContent="Voice · ready";return;
+        }
         el.voiceState.textContent = offlineTranscript ? "Voice · sending transcript…" : "Voice · transcribing on PC…";
         const srvStart = Date.now();
         deviceTurn = beginDeviceTurn(wb);
@@ -765,7 +826,7 @@
         if (res.reply) appendMessage("assistant", res.reply, res.audioBase64 || null);
         if (res.audioBase64 && speakReplies) playBase64Wav(res.audioBase64);
         else el.voiceState.textContent = "Voice · ready";
-        el.telemetry1.textContent = "Ready · live two-way mirror active";
+        el.telemetry1.textContent = coreStatusLabel();
         v03RefreshUi();
       } catch (err) {
         showToast(refreshUnauthorized(wb,deviceTurn,err));
@@ -881,6 +942,7 @@
 
   async function openChatsDrawer() {
     if (!el.chatsBackdrop) return;
+    window.CortanaCommands?.reset?.();
     el.chatsBackdrop.classList.remove("hidden");
     if (offlineMode || !pairing) { el.chatsList.textContent="Current: Offline console"; showChatsError("Initialize PC Link to switch saved conversations."); return; }
     showChatsError("");
@@ -982,6 +1044,14 @@
   function initV03Controls() {
     const tActions = document.getElementById("toggle-phone-actions");
     const tLoc = document.getElementById("toggle-location-opt-in");
+    let locationEditing=false;
+    const locationMode=$("location-mode-select"), manualCity=$("manual-city"), manualRegion=$("manual-region");
+    const updateLocationFields=()=>$("manual-location-fields")?.classList.toggle("hidden",locationMode?.value!=="manual");
+    [locationMode,manualCity,manualRegion].forEach(input=>input?.addEventListener("input",()=>{locationEditing=true;updateLocationFields();}));
+    $("btn-save-location-mode")?.addEventListener("click",()=>{
+      if(!wb?.setLocationMode?.(locationMode.value,manualCity.value.trim(),manualRegion.value.trim().toUpperCase())){showToast("Enter a valid US city and state.");return;}
+      locationEditing=false;refreshDeviceUi();showToast("Location mode saved.");
+    });
     const tFastPath = document.getElementById("toggle-local-fast-path");
     const tLocalChime = document.getElementById("toggle-local-chime");
     const tLocalSpeech = document.getElementById("toggle-local-speech");
@@ -1037,6 +1107,7 @@
         if (tLoc) tLoc.checked = !!st.locationOptIn;
         const locStatus = $("meta-location-status");
         if (locStatus) locStatus.textContent = st.locationStatus || "Off";
+        if(!locationEditing&&locationMode){locationMode.value=st.locationMode==="manual"?"manual":"auto";manualCity.value=st.manualCity||"";manualRegion.value=st.manualRegion||"";updateLocationFields();}
         if (tFastPath) tFastPath.checked = st.localFastPathEnabled !== false;
         if (tLocalChime) tLocalChime.checked = st.localConfirmChimeEnabled !== false;
         if (tLocalSpeech) tLocalSpeech.checked = st.localConfirmSpeechEnabled !== false;

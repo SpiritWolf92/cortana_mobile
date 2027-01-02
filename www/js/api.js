@@ -276,6 +276,26 @@ window.CORTANA_API = {
     return { reply: state.full || state.reply, audioBase64: state.audioBase64 };
   },
 
+  async sendImageMessage(baseUrl,token,image,{text="",speak=false,sessionId,requestId,deviceId,deviceKey,onDelta,onDeviceAction}={}){
+    if(!image||!image.size||image.size>4*1024*1024||!["image/png","image/jpeg"].includes(image.type))throw Error("Select a JPEG or PNG under 4 MB.");
+    if(!/^[a-f0-9]{32}$/i.test(sessionId||""))throw Error("No active Core conversation.");
+    const id=requestId||this.newRequestId();
+    const extra={"X-Cortana-Request-Id":id};
+    if(deviceId&&deviceKey){extra["X-Cortana-Device"]=deviceId;extra["X-Cortana-Device-Key"]=deviceKey;}
+    const form=new FormData();
+    for(const [k,v] of Object.entries({v:"1",source:"cortana_mobile",sessionId,messageId:id,text:text||"What do you see?",speak:String(speak)}))form.append(k,v);
+    form.append("image",image,image.type==="image/png"?"attachment.png":"attachment.jpg");
+    const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),120000);
+    try {
+      const res=await fetch(this.normalizeUrl(baseUrl)+"/api/attachments/chat",{method:"POST",headers:this.authHeaders(token,extra),body:form,redirect:"error",signal:controller.signal});
+      if(!res.ok)throw Error("Image upload failed: HTTP "+res.status);
+      const state={full:"",reply:"",transcript:"",audioBase64:null,sentText:text};
+      await this._readReplyStream(res,state,onDelta,{onDeviceAction});
+      if(!state.full&&!state.reply)throw Error("Core did not return an image response.");
+      return {reply:state.full||state.reply,audioBase64:state.audioBase64};
+    }finally{clearTimeout(timeout);}
+  },
+
   async sendVoiceWav(baseUrl, token, wavBlob, { speak = true, requestId, deviceId, deviceKey, onAudioChunk, onDeviceAction } = {}) {
     const extra = { "Content-Type": "audio/wav", "X-Cortana-Request-Id": requestId || this.newRequestId() };
     if (deviceId && deviceKey) {

@@ -30,6 +30,29 @@ public final class MobileLocationContext {
     private static final Object CONSENT_LOCK = new Object();
     private static final String KEY_SCOPES = "location_published_sessions";
     private static final String KEY_STATUS = "location_delivery_status";
+    private static final String KEY_MODE = "location_mode", KEY_CITY="location_manual_city", KEY_REGION="location_manual_region";
+    private static final String KEY_RESET_SCOPES="location_reset_scopes";
+    public static boolean manual(Context c) {
+        return "manual".equals(config(c).getString(KEY_MODE, "com.cortana.show".equals(c.getPackageName())?"manual":"auto"));
+    }
+    public static String mode(Context c){return manual(c)?"manual":"auto";}
+    public static String city(Context c){return config(c).getString(KEY_CITY,"");}
+    public static String region(Context c){return config(c).getString(KEY_REGION,"");}
+    public static boolean setMode(Context c,String mode,String city,String region){
+        if(!"manual".equals(mode)&&!"auto".equals(mode))return false;
+        String town=city==null?"":city.trim();
+        String state=region==null?"":region.trim().toUpperCase(Locale.US);
+        if("manual".equals(mode)&&(town.isEmpty()||town.length()>100||town.chars().anyMatch(Character::isISOControl)||!state.matches("AL|AK|AZ|AR|CA|CO|CT|DE|DC|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY")))return false;
+        SharedPreferences p=config(c);
+        synchronized(CONSENT_LOCK){
+            p.edit().putString(KEY_MODE,mode).putString(KEY_CITY,town).putString(KEY_REGION,state).putBoolean(KEY_RESET_SCOPES,true).apply();
+        }
+        refresh(c,true); return true;
+    }
+    private static String isoNow(){
+        java.text.SimpleDateFormat f=new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'",Locale.US);
+        f.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));return f.format(new java.util.Date());
+    }
     private static long lastStarted = -60000L;
     private static boolean running;
     public static boolean permitted(Context c) {
@@ -61,7 +84,8 @@ public final class MobileLocationContext {
         SharedPreferences p=config(c); String base=p.getString(WidgetBridge.KEY_URL,""), token=p.getString(WidgetBridge.KEY_TOKEN,"");
         if(base.isEmpty()||token.isEmpty()){status(p,"Not paired");return;}
         DeviceProtocolClient proto=new DeviceProtocolClient(c);
-        boolean on=p.getBoolean(WidgetBridge.KEY_LOCATION_OPT_IN,false) && permitted(c);
+        boolean isManual=manual(c);
+        boolean on=p.getBoolean(WidgetBridge.KEY_LOCATION_OPT_IN,false) && (isManual||permitted(c));
         Set<String> scopes=new HashSet<>(p.getStringSet(KEY_SCOPES,Collections.emptySet()));
         if (!on && scopes.isEmpty()){status(p,p.getBoolean(WidgetBridge.KEY_LOCATION_OPT_IN,false)?"Permission denied":"Off");return;}
         // Location-only registration has zero granted control capabilities unless explicitly enabled.
@@ -69,7 +93,8 @@ public final class MobileLocationContext {
         if(!proto.ensureRegistered(base,token,permissions)){status(p,"Core registration unavailable");return;}
         String sid=proto.fetchActiveSession(base,token);
         if(!samePair(p,base,token))return;
-        if(!on){
+        boolean resetting=p.getBoolean(KEY_RESET_SCOPES,false);
+        if(!on||resetting){
             if(!sid.isEmpty())scopes.add(sid);
             for(String old:new HashSet<>(scopes)){
                 if(!samePair(p,base,token))return;
@@ -77,10 +102,20 @@ public final class MobileLocationContext {
                 if(code==204||code==200||code==404)scopes.remove(old);
             }
             p.edit().putStringSet(KEY_SCOPES,scopes).apply();
-            status(p,scopes.isEmpty()?"Off":"Off · clear pending");return;
+            if(!scopes.isEmpty()||!on){status(p,scopes.isEmpty()?"Off":"Off - clear pending");return;}
+            p.edit().putBoolean(KEY_RESET_SCOPES,false).apply();
         }
         if(sid.isEmpty()){status(p,"No active conversation");return;}
         if(!proto.isLocationAllowedByServer()){status(p,"Core denied location context");return;}
+        if(isManual){
+            String town=city(c), state=region(c);
+            if(town.isEmpty()||!state.matches("[A-Z]{2}")){status(p,"Set manual city/state");return;}
+            if(!p.getBoolean(WidgetBridge.KEY_LOCATION_OPT_IN,false)||!manual(c)||!samePair(p,base,token))return;
+            scopes.add(sid);p.edit().putStringSet(KEY_SCOPES,scopes).apply();
+            int code=proto.sendLocationContext(base,token,sid,true,town,state,isoNow(),"manual");
+            if(p.getBoolean(WidgetBridge.KEY_LOCATION_OPT_IN,false)&&manual(c))status(p,(code==200||code==204)?"Manual city/state shared":"Manual context not accepted ("+code+")");
+            return;
+        }
         Location loc=freshLocation(c);
         String city=null, region=null, observed=null;
         if(loc!=null && Geocoder.isPresent()){
@@ -98,7 +133,7 @@ public final class MobileLocationContext {
         }
         if(!samePair(p,base,token))return;
         // No stale location refresh and no opt-in following user revocation.
-        if(!p.getBoolean(WidgetBridge.KEY_LOCATION_OPT_IN,false)||!permitted(c)||!samePair(p,base,token))return;
+        if(!p.getBoolean(WidgetBridge.KEY_LOCATION_OPT_IN,false)||manual(c)||!permitted(c)||!samePair(p,base,token))return;
         if(city==null||city.trim().isEmpty()||region==null||!fresh(loc)){status(p,"No fresh city/state fix");return;}
         // Record the scope before sending. If opt-out races the request, the serialized clear follows it.
         scopes.add(sid);p.edit().putStringSet(KEY_SCOPES,scopes).apply();
