@@ -36,8 +36,9 @@ function pass(name){count++;console.log("PASS "+name);}
   $("screensaver-overlay").click();assert(isHidden("screensaver-overlay"));assert.equal(brightness.at(-1),-1);pass("Touch wake restores system brightness");
   show.setTurnActive(true);show.showScreensaver();assert(isHidden("screensaver-overlay"));show.setTurnActive(false);pass("Standby cannot interrupt active voice/chat turn");
   show.showScreensaver();$("alarm-banner").classList.remove("hidden");await new Promise(r=>w.setTimeout(r,0));assert(isHidden("screensaver-overlay"));assert.equal(brightness.at(-1),-1);$("alarm-banner").classList.add("hidden");pass("Ringing alarm interrupts standby");
+  w.fetch=async url=>{assert.equal(url,"https://api.github.com/repos/SpiritWolf92/cortana_mobile/releases?per_page=100&page=1");return {ok:true,json:async()=>[]};};
   w.eval(text("www/js/updater.js"));await new Promise(r=>w.setTimeout(r,0));
-  assert.equal(w.CortanaUpdater.version,"0.3.9-show");assert.equal(await w.CortanaUpdater.checkForUpdates(),null);assert.equal(w.CortanaUpdater.repo,null);pass("Show never queries Mobile release channel");
+  assert.equal(w.CortanaUpdater.version,"0.3.10-show");assert.equal((await w.CortanaUpdater.checkForUpdates()).updateAvailable,false);assert.equal(w.CortanaUpdater.repo,"SpiritWolf92/cortana_mobile");pass("Show never queries Mobile latest release channel");
   dom.window.close();
   const sandbox={window:{},AbortController,clearTimeout,setTimeout,fetch:null,FormData,Blob,TextDecoder};
   vm.createContext(sandbox);vm.runInContext(text("www/js/api.js"),sandbox);const api=sandbox.window.CORTANA_API;
