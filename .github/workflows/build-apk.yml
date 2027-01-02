@@ -3,7 +3,7 @@ name: Build Cortana Mobile APK
 on:
   push:
     tags: [ "v*" ]
-    branches: [ "mobile-v0.3.10-ecosystem", "mobile-local-utility-candidate", "mobile-cortana-wake-candidate", "mobile-core-status-widget-candidate" ]
+    branches: [ "mobile-v0.3.10-ecosystem", "mobile-local-utility-candidate", "mobile-cortana-wake-candidate", "mobile-core-status-widget-candidate", "mobile-terminal-clock-candidate" ]
   workflow_dispatch:
 
 permissions:
@@ -250,7 +250,7 @@ jobs:
                   orb_meta.set(f"{ns}name", "android.appwidget.provider")
                   orb_meta.set(f"{ns}resource", "@xml/cortana_orb_widget_info")
 
-              status_r = ET.SubElement(app, "receiver", {f"{ns}name": ".CoreStatusWidget", f"{ns}exported": "false", f"{ns}label": "Cortana Core Status"})
+              status_r = ET.SubElement(app, "receiver", {f"{ns}name": ".CoreStatusWidget", f"{ns}exported": "false", f"{ns}label": "Cortana Terminal Clock"})
               status_if = ET.SubElement(status_r, "intent-filter")
               ET.SubElement(status_if, "action", {f"{ns}name": "android.appwidget.action.APPWIDGET_UPDATE"})
               ET.SubElement(status_r, "meta-data", {f"{ns}name": "android.appwidget.provider", f"{ns}resource": "@xml/cortana_core_status_widget_info"})
@@ -657,17 +657,31 @@ jobs:
           <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
               android:id="@+id/core_status_root" android:layout_width="match_parent" android:layout_height="match_parent"
               android:orientation="vertical" android:gravity="center" android:background="@android:color/transparent"
-              android:padding="0dp">
+              android:padding="0dp" android:visibility="invisible">
+              <TextClock android:id="@+id/terminal_widget_clock" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                  android:format12Hour="HHmm" android:format24Hour="HHmm" android:fontFamily="monospace"
+                  android:textSize="48sp" android:textStyle="bold" android:textColor="#40E7FF"
+                  android:includeFontPadding="false" android:gravity="center" android:singleLine="true"/>
+              <TextClock android:id="@+id/terminal_widget_date" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                  android:format12Hour="EEE dd MMM yyyy" android:format24Hour="EEE dd MMM yyyy" android:fontFamily="monospace"
+                  android:textSize="12sp" android:textAllCaps="true" android:textColor="#9CEBFA"
+                  android:includeFontPadding="false" android:gravity="center" android:singleLine="true"/>
+              <TextView android:id="@+id/terminal_widget_local" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                  android:fontFamily="monospace" android:textSize="11sp" android:textColor="#9AC0D0"
+                  android:includeFontPadding="false" android:gravity="center" android:singleLine="true"/>
               <TextView android:id="@+id/core_status_label" android:layout_width="wrap_content" android:layout_height="wrap_content"
-                  android:fontFamily="monospace" android:textSize="12sp" android:textStyle="bold" android:textColor="#69F0D5"/>
+                  android:fontFamily="monospace" android:textSize="11sp" android:textStyle="bold" android:textColor="#69F0D5"
+                  android:includeFontPadding="false" android:gravity="center" android:singleLine="true"/>
               <TextView android:id="@+id/core_status_checked" android:layout_width="wrap_content" android:layout_height="wrap_content"
-                  android:fontFamily="monospace" android:textSize="9sp" android:textColor="#9AC0D0"/>
+                  android:fontFamily="monospace" android:textSize="8sp" android:textColor="#9AC0D0"
+                  android:includeFontPadding="false" android:gravity="center" android:singleLine="true"/>
           </LinearLayout>
           """)
           write_res("xml/cortana_core_status_widget_info.xml", """
           <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
-              android:initialLayout="@layout/cortana_core_status_widget" android:minWidth="140dp" android:minHeight="32dp"
-              android:resizeMode="horizontal" android:updatePeriodMillis="1800000" android:widgetCategory="home_screen|keyguard"/>
+              android:initialLayout="@layout/cortana_core_status_widget" android:minWidth="180dp" android:minHeight="110dp"
+              android:minResizeWidth="140dp" android:minResizeHeight="90dp" android:resizeMode="horizontal|vertical"
+              android:updatePeriodMillis="1800000" android:widgetCategory="home_screen|keyguard"/>
           """)
 
           # WidgetBridge.java: persists pairing URL/token/speak into SharedPreferences for the background widget.
@@ -960,6 +974,7 @@ jobs:
                           out.put("wakeWordEnabled", p.getBoolean(KEY_WAKE_WORD, false));
                           out.put("muted", p.getBoolean(KEY_MUTED, false));
                           out.put("localFastPathEnabled", p.getBoolean(KEY_LOCAL_FAST_PATH, true));
+                          CoreStatusWidget.refreshLocalState(context);
                           out.put("localConfirmChimeEnabled", p.getBoolean(KEY_LOCAL_CONFIRM_CHIME, true));
                           out.put("localConfirmSpeechEnabled", p.getBoolean(KEY_LOCAL_CONFIRM_SPEECH, true));
                           out.put("lastLocalLatencyMs", p.getLong(KEY_LAST_LOCAL_MS, -1L));
@@ -3007,7 +3022,7 @@ jobs:
               --key-pass "env:KEY_PASSWORD" \
               --out app/build/outputs/apk/debug/Cortana-Mobile.apk \
               app/build/outputs/apk/debug/app-debug.apk
-          elif [[ "$GITHUB_REF" == refs/tags/* || "$GITHUB_REF" == refs/heads/mobile-v0.3.10-ecosystem || "$GITHUB_REF" == refs/heads/mobile-cortana-wake-candidate || "$GITHUB_REF" == refs/heads/mobile-core-status-widget-candidate ]]; then
+          elif [[ "$GITHUB_REF" == refs/tags/* || "$GITHUB_REF" == refs/heads/mobile-v0.3.10-ecosystem || "$GITHUB_REF" == refs/heads/mobile-cortana-wake-candidate || "$GITHUB_REF" == refs/heads/mobile-core-status-widget-candidate || "$GITHUB_REF" == refs/heads/mobile-terminal-clock-candidate ]]; then
             echo "Persistent signing key required for update-compatible APK" >&2
             exit 1
           else

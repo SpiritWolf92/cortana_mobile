@@ -23,6 +23,6 @@ class FullscreenTests(unittest.TestCase):
         U=(R/'www/js/updater.js').read_text()
         self.assertNotIn('uninstall',U.lower())
         self.assertNotIn('localStorage.clear()',U)
-        self.assertIn('APP_VERSION = "0.3.12"',U)
+        self.assertIn('APP_VERSION = "0.3.13"',U)
         self.assertIn('id="btn-open-alarms" class="hud-tab" type="button">Operations',HTML)
 if __name__=='__main__': unittest.main()

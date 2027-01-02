@@ -19,7 +19,7 @@ public class OfflineSttEngine {
     private static final String MODEL_DIR = "asr";
     private final Context context;
     private OfflineRecognizer recognizer;
-    private static OfflineSttEngine shared;
+    private static volatile OfflineSttEngine shared;
     private volatile String warmStatus = "idle";
     private final Object warmLock = new Object();
 
@@ -30,15 +30,23 @@ public class OfflineSttEngine {
         return shared;
     }
 
+    public static String peekWarmStatus() { OfflineSttEngine current=shared; return current==null?"idle":current.getWarmStatus(); }
+
+    private void reportWarmStatus(String status) {
+        if(status.equals(warmStatus))return;
+        warmStatus=status;
+        if(this==shared)try { CoreStatusWidget.refreshLocalState(context); } catch(Throwable ignored) {}
+    }
+
     public void warmAsync() {
         synchronized (this.warmLock) {
         if ("ready".equals(warmStatus) || "warming".equals(warmStatus)) return;
-        warmStatus = "warming";
+        reportWarmStatus("warming");
         try {
             new Thread(() -> {
-                warmStatus = ensureInitialized() ? "ready" : "unavailable";
+                reportWarmStatus(ensureInitialized() ? "ready" : "unavailable");
             }, "CortanaTerminalWarm").start();
-        } catch (Throwable ignored) { warmStatus = "unavailable"; }
+        } catch (Throwable ignored) { reportWarmStatus("unavailable"); }
         }
     }
 
@@ -49,7 +57,7 @@ public class OfflineSttEngine {
     }
 
     private synchronized boolean ensureInitialized() {
-        if (recognizer != null) { warmStatus = "ready"; return true; }
+        if (recognizer != null) { reportWarmStatus("ready"); return true; }
         try {
             OfflineWhisperModelConfig whisper = new OfflineWhisperModelConfig();
             whisper.setEncoder(MODEL_DIR + "/encoder.int8.onnx");
@@ -69,11 +77,11 @@ public class OfflineSttEngine {
             config.setModelConfig(modelConfig);
 
             recognizer = new OfflineRecognizer(context.getAssets(), config);
-            warmStatus = "ready";
+            reportWarmStatus("ready");
             return true;
         } catch (Throwable t) {
             recognizer = null;
-            warmStatus = "unavailable";
+            reportWarmStatus("unavailable");
             return false;
         }
     }
@@ -123,7 +131,7 @@ public class OfflineSttEngine {
     }
 
     public synchronized void release() {
-        warmStatus = "idle";
+        reportWarmStatus("idle");
         if (recognizer != null) {
             try { recognizer.release(); } catch (Exception ignored) {}
             recognizer = null;

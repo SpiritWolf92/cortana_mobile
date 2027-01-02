@@ -7,6 +7,9 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.os.Bundle;
+import android.util.TypedValue;
 import android.os.SystemClock;
 import android.widget.RemoteViews;
 import android.view.View;
@@ -56,30 +59,47 @@ public final class CoreStatusWidget extends AppWidgetProvider {
         render(c);
     }
     private static synchronized void render(Context c) {
+        int[] widgetIds=ids(c);
+        if(widgetIds.length==0)return;
         SharedPreferences p=prefs(c);
         boolean enabled=p.getBoolean(KEY_ENABLED,false);
         String state=p.getString(KEY_STATE,"UNKNOWN");
         long checked=p.getLong(KEY_CHECKED,0);
-        String title="CORE "+state;
-        String detail=checked>0?"LAST CHECK · "+new SimpleDateFormat("yyyy-MM-dd HH:mm",Locale.US).format(new Date(checked)):"TAP TO CHECK";
+        String title=TerminalWidgetPolicy.coreLabel(state);
+        String local=TerminalWidgetPolicy.localLabel(p.getBoolean(WidgetBridge.KEY_LOCAL_FAST_PATH,true),OfflineSttEngine.peekWarmStatus(),c.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED,p.getBoolean(WidgetBridge.KEY_MUTED,false));
+        String detail=checked>0?("INITIALIZING".equals(state)?"WARMING · ":"NOT READY".equals(state)?"NOT READY · ":"CORE CHECK · ")+new SimpleDateFormat("yyyy-MM-dd HH:mm",Locale.US).format(new Date(checked)):"TAP TO CHECK CORE";
         if(!enabled){title="";detail="";}
-        else if(p.getBoolean(KEY_PAUSED,false)){title="CORE PAUSED";detail="OFFLINE MODE";}
-        else if(p.getString(WidgetBridge.KEY_URL,"").isEmpty()||p.getString(WidgetBridge.KEY_TOKEN,"").isEmpty()){title="CORE NOT LINKED";detail="";}
+        else if(p.getBoolean(KEY_PAUSED,false)){title="CORE: OFFLINE";detail="OFFLINE MODE";}
+        else if(p.getString(WidgetBridge.KEY_URL,"").isEmpty()||p.getString(WidgetBridge.KEY_TOKEN,"").isEmpty()){title="CORE: NOT LINKED";detail="";}
         RemoteViews v=new RemoteViews(c.getPackageName(),R.layout.cortana_core_status_widget);
+        v.setTextViewText(R.id.terminal_widget_local,"LOCAL: READY".equals(local)?local+" · AS OF "+new SimpleDateFormat("HHmm",Locale.US).format(new Date()):local);
+        v.setTextColor(R.id.terminal_widget_local,"LOCAL: READY".equals(local)?0xff69f0d5:0xff9ac0d0);
         v.setTextViewText(R.id.core_status_label,title);
-        v.setTextColor(R.id.core_status_label,CoreStatusWidgetPolicy.color(title.equals("CORE "+state)?state:"UNKNOWN"));
+        v.setTextColor(R.id.core_status_label,CoreStatusWidgetPolicy.color(title.equals(TerminalWidgetPolicy.coreLabel(state))?state:"UNKNOWN"));
         v.setTextViewText(R.id.core_status_checked,detail);
         v.setViewVisibility(R.id.core_status_checked,detail.isEmpty()?View.GONE:View.VISIBLE);
         v.setViewVisibility(R.id.core_status_root,enabled?View.VISIBLE:View.INVISIBLE);
         Intent i=new Intent(c,CoreStatusWidget.class).setAction(REFRESH);
         v.setOnClickPendingIntent(R.id.core_status_root,PendingIntent.getBroadcast(c,0,i,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT));
         AppWidgetManager m=AppWidgetManager.getInstance(c);
-        for(int id:ids(c))m.updateAppWidget(id,v);
+        for(int id:widgetIds){
+            Bundle options=m.getAppWidgetOptions(id);
+            float scale=TerminalWidgetPolicy.scale(options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH),options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT),c.getResources().getConfiguration().fontScale);
+            v.setTextViewTextSize(R.id.terminal_widget_clock,TypedValue.COMPLEX_UNIT_SP,48*scale);
+            v.setTextViewTextSize(R.id.terminal_widget_date,TypedValue.COMPLEX_UNIT_SP,12*scale);
+            v.setTextViewTextSize(R.id.terminal_widget_local,TypedValue.COMPLEX_UNIT_SP,11*scale);
+            v.setTextViewTextSize(R.id.core_status_label,TypedValue.COMPLEX_UNIT_SP,11*scale);
+            v.setTextViewTextSize(R.id.core_status_checked,TypedValue.COMPLEX_UNIT_SP,8*scale);
+            m.updateAppWidget(id,v);
+        }
     }
+    static void refreshLocalState(Context c) { if(prefs(c).getBoolean(KEY_ENABLED,false))render(c); }
+    @Override public void onAppWidgetOptionsChanged(Context c,AppWidgetManager m,int id,Bundle options){render(c);}
     @Override public void onUpdate(Context c,AppWidgetManager m,int[] widgetIds){render(c);}
     @Override public void onReceive(Context c,Intent i) {
         super.onReceive(c,i);
-        if(REFRESH.equals(i.getAction())||AppWidgetManager.ACTION_APPWIDGET_UPDATE.equals(i.getAction())) refresh(c);
+        if(REFRESH.equals(i.getAction())) { render(c); refresh(c); }
+        else if(AppWidgetManager.ACTION_APPWIDGET_UPDATE.equals(i.getAction()))refresh(c);
     }
     private void refresh(Context c) {
         final Context app=c.getApplicationContext();
