@@ -142,6 +142,23 @@ public class ActionRouter {
         }
     }
 
+    // Deliberately not added to the remote Core capability allowlist.
+    public String executeLocalUtility(OfflineCommandParser.ParsedCommand cmd) {
+        if(!LocalDeviceUtility.handles(cmd.action))return null;
+        final AudioManager am=(AudioManager)context.getSystemService(Context.AUDIO_SERVICE);
+        return LocalDeviceUtility.execute(cmd,new LocalDeviceUtility.Port(){
+            public long nowMs(){return System.currentTimeMillis();}
+            public java.util.TimeZone localZone(){return java.util.TimeZone.getDefault();}
+            public int max(){return am==null?0:am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);}
+            public int current(){return am.getStreamVolume(AudioManager.STREAM_MUSIC);}
+            public boolean muted(){return am.isStreamMute(AudioManager.STREAM_MUSIC);}
+            public boolean fixed(){return am.isVolumeFixed();}
+            public void set(int step){am.setStreamVolume(AudioManager.STREAM_MUSIC,step,0);}
+            public void adjust(int direction){am.adjustStreamVolume(AudioManager.STREAM_MUSIC,direction>0?AudioManager.ADJUST_RAISE:AudioManager.ADJUST_LOWER,0);}
+            public void mute(boolean muted){am.adjustStreamVolume(AudioManager.STREAM_MUSIC,muted?AudioManager.ADJUST_MUTE:AudioManager.ADJUST_UNMUTE,0);}
+        });
+    }
+
     private String handleTimerSet(JSONObject args) {
         if (!args.has("seconds") || !(args.opt("seconds") instanceof Number)) return "failed";
         int seconds = args.optInt("seconds", -1);

@@ -2,7 +2,7 @@ name: Build Cortana Show APK
 
 on:
   push:
-    branches: ["cortana-show", "show-ota-candidate", "show-v0.3.12-candidate"]
+    branches: ["cortana-show", "show-ota-candidate", "show-v0.3.12-candidate", "show-local-utility-candidate"]
     tags: ["show-v*"]
   workflow_dispatch:
 
@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   build-android-apk:
-    if: github.ref == 'refs/heads/cortana-show' || github.ref == 'refs/heads/show-ota-candidate' || github.ref == 'refs/heads/show-v0.3.12-candidate' || startsWith(github.ref, 'refs/tags/show-v')
+    if: github.ref == 'refs/heads/cortana-show' || github.ref == 'refs/heads/show-ota-candidate' || github.ref == 'refs/heads/show-v0.3.12-candidate' || github.ref == 'refs/heads/show-local-utility-candidate' || startsWith(github.ref, 'refs/tags/show-v')
     runs-on: ubuntu-latest
 
     steps:
@@ -44,6 +44,7 @@ jobs:
           python3 tests/test_v036.py
           python3 tests/test_v037.py
           python3 tests/test_schedule_v038.py
+          python3 tests/test_local_device_utility.py
           python3 tests/test_native_reliability_v038.py
           node tests/test_terminal_v038.cjs
           node tests/test_terminal_layout.cjs
@@ -1160,7 +1161,8 @@ jobs:
                           java.text.SimpleDateFormat sdf = new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US);
                           sdf.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
                           data.put("expiresAt", sdf.format(new java.util.Date(System.currentTimeMillis() + 60_000L)));
-                          String status = router.handleOfflineAllowed(data);
+                          String status = router.executeLocalUtility(cmd);
+                          if(status==null)status = router.handleOfflineAllowed(data);
                           long elapsedMs = Math.max(0L, android.os.SystemClock.elapsedRealtime() - startMs);
                           context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
                               .putLong(KEY_LAST_LOCAL_MS, elapsedMs)
@@ -1174,7 +1176,7 @@ jobs:
                           boolean ok = "succeeded".equals(status)||"already_skipped".equals(status)||"clarify".equals(status);
                           String replyText=OfflineCommandParser.localResultMessage(cmd,status);
                           out.put("reply", replyText);
-                          dispatchLocalFeedbackAsync(replyText, ok);
+                          dispatchLocalFeedbackAsync(OfflineCommandParser.localSpeechMessage(cmd,status), ok);
                       } catch (Throwable e) {
                           try {
                               out.put("matched", true);
@@ -2193,19 +2195,19 @@ jobs:
                           java.text.SimpleDateFormat sdf = new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US);
                           sdf.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
                           data.put("expiresAt", sdf.format(new java.util.Date(System.currentTimeMillis() + 60_000L)));
-                          if (!"alarm.skip_next".equals(cmd.action) && !actionRouter.getCurrentlyPermittedCapabilities().contains(cmd.action)) {
+                          if (!LocalDeviceUtility.handles(cmd.action) && !"alarm.skip_next".equals(cmd.action) && !actionRouter.getCurrentlyPermittedCapabilities().contains(cmd.action)) {
                               confirmLocal("Permission denied for " + cmd.action + ".", false);
                               return "Permission denied";
                           }
                           String status = executeOfflineViaRouter(cmd);
                       DeviceCommandLog.record(this,transcript,cmd.action,status,OfflineCommandParser.localResultMessage(cmd,status));
                           if ("succeeded".equals(status)||"already_skipped".equals(status)||"clarify".equals(status)) {
-                              confirmLocal(OfflineCommandParser.localResultMessage(cmd,status), true);
+                              confirmLocal(OfflineCommandParser.localSpeechMessage(cmd,status), true);
                               localCommandCompletedThisTurn = true;
                               dismissedThisTurn = true;
                               return null;
                           }
-                          confirmLocal(OfflineCommandParser.localResultMessage(cmd,status), false);
+                          confirmLocal(OfflineCommandParser.localSpeechMessage(cmd,status), false);
                           return "Offline: " + status;
                       } catch (Exception e) {
                           confirmLocal("Offline command failed.", false);
@@ -2215,6 +2217,8 @@ jobs:
 
                   private String executeOfflineViaRouter(OfflineCommandParser.ParsedCommand cmd) {
                       try {
+                          String utilityStatus=actionRouter.executeLocalUtility(cmd);
+                          if(utilityStatus!=null)return utilityStatus;
                           if ("alarm.set".equals(cmd.action)) {
                               return CortanaAlarmStore.scheduleDailyOrNext(this, cmd.arguments.getInt("hour"), cmd.arguments.getInt("minute"), cmd.arguments.optString("label", ""), cmd.arguments.optInt("dayOffset", 0));
                           }
@@ -2284,14 +2288,14 @@ jobs:
                                   .putString(WidgetBridge.KEY_LAST_AUTHORITY, "local")
                                   .apply();
                               if ("succeeded".equals(status)||"already_skipped".equals(status)||"clarify".equals(status)) {
-                                  confirmLocal(OfflineCommandParser.localResultMessage(fastCmd,status), true);
+                                  confirmLocal(OfflineCommandParser.localSpeechMessage(fastCmd,status), true);
                                   // Restore idle cleanly after local confirmation; never loop into follow-up capture
                                   // over TTS playback or forward a completed local command to the server.
                                   localCommandCompletedThisTurn = true;
                                   dismissedThisTurn = true;
                                   return null;
                               }
-                              confirmLocal(OfflineCommandParser.localResultMessage(fastCmd,status), false);
+                              confirmLocal(OfflineCommandParser.localSpeechMessage(fastCmd,status), false);
                               return "Local: " + status;
                           }
                           // A raw TCP probe can fail while the configured Core route works (e.g. VPN startup).
