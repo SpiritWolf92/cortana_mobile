@@ -34,8 +34,8 @@ class TestMobileV036(unittest.TestCase):
         self.assertIn("position: sticky;", self.css)
 
     def test_unified_scheduling_hub_and_fab(self):
-        self.assertIn('id="btn-open-alarms" class="hud-tab" type="button">Schedule</button>', self.html)
-        self.assertIn("SCHEDULE <small>// UNSC HUB</small>", self.html)
+        self.assertIn('id="btn-open-alarms" class="hud-tab" type="button">Operations</button>', self.html)
+        self.assertIn("OPERATIONS <small>// UNSC HUB</small>", self.html)
         self.assertIn('id="schedule-fab-menu"', self.html)
         self.assertIn('id="btn-fab-repeat"', self.html)
         self.assertIn('id="btn-fab-single"', self.html)
